@@ -1,0 +1,70 @@
+# An example day on a made-up line. Copy this file and edit it for your own.
+# Anything after a # is a comment.
+
+railway Wellsbridge Valley Railway
+day Saturday 3 April 2027
+
+# Stations in order from the up end to the down end of the line.
+#        mileage   name            add "loop" if it has a passing loop
+station  0m 00ch   Wellsbridge
+station  2m 20ch   Ashcombe Halt
+station  4m 40ch   Millford        loop
+station  6m 70ch   Kings Barton    loop
+station  9m 05ch   Highmoor
+
+# Down trains run from Wellsbridge towards Highmoor, up trains the other way.
+# Give every station the train runs through: dep where it starts, arr where
+# it terminates, arr and/or dep where it stops, and pass where it runs through.
+
+train 2T01 down
+  Wellsbridge     dep 10:00
+  Ashcombe Halt   arr 10:08  dep 10:09
+  Millford        arr 10:18  dep 10:20
+  Kings Barton    arr 10:29  dep 10:30
+  Highmoor        arr 10:40
+
+train 2T02 up
+  Highmoor        dep 10:00
+  Kings Barton    arr 10:09  dep 10:10
+  Millford        arr 10:18  dep 10:21
+  Ashcombe Halt   arr 10:30  dep 10:31
+  Wellsbridge     arr 10:39
+
+train 2T03 down
+  Wellsbridge     dep 11:00
+  Ashcombe Halt   arr 11:08  dep 11:09
+  Millford        arr 11:18  dep 11:20
+  Kings Barton    arr 11:29  dep 11:30
+  Highmoor        arr 11:40
+
+train 2T04 up
+  Highmoor        dep 11:00
+  Kings Barton    arr 11:09  dep 11:10
+  Millford        arr 11:18  dep 11:21
+  Ashcombe Halt   arr 11:30  dep 11:31
+  Wellsbridge     arr 11:39
+
+train 2T05 down
+  Wellsbridge     dep 13:00
+  Ashcombe Halt   arr 13:08  dep 13:09
+  Millford        arr 13:18  dep 13:20
+  Kings Barton    arr 13:29  dep 13:30
+  Highmoor        arr 13:40
+
+# A short working that turns back at Millford.
+train 2T06 up
+  Highmoor        dep 13:00
+  Kings Barton    arr 13:09  dep 13:10
+  Millford        arr 13:18
+
+train 2T07 down
+  Millford        dep 13:45
+  Kings Barton    arr 13:54  dep 13:56
+  Highmoor        arr 14:06
+
+train 2T08 up
+  Highmoor        dep 13:45
+  Kings Barton    arr 13:54  dep 13:56
+  Millford        arr 14:04  dep 14:05
+  Ashcombe Halt   pass 14:13
+  Wellsbridge     arr 14:21
