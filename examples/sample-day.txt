@@ -26,6 +26,14 @@ running  railcar  up    7 7 5 6
 # where it terminates. Everything else is worked out. List a station in
 # between only to change what happens there: a dep time or a longer stand
 # when it waits to cross, or pass if it runs through without stopping.
+# "label" adds a short label of your own under the train's number.
+
+train 5T00 down steam label ECS
+  Wellsbridge     dep 08:40
+  Ashcombe Halt   pass
+  Millford        pass
+  Kings Barton    pass
+  Highmoor
 
 train 2T01 down steam
   Wellsbridge     dep 10:00
@@ -63,18 +71,20 @@ train 2T08 up steam
   Millford        dep 14:00
   Wellsbridge
 
-# Specials can be typed out in full instead: leave off the running times
-# and give every station a time, using dep where the train starts, arr where
-# it terminates, arr and dep where it calls, and pass where it runs through.
+# Specials can be typed out in full: give every station a time, using dep
+# where the train starts, arr where it terminates, arr and dep where it
+# calls, and pass where it runs through. Naming the running times prints
+# them under the train's number and checks the train isn't timed faster than
+# they allow; leave them off if it is.
 
-train 1Z90 down
+train 1Z90 down steam label Dining
   Wellsbridge     dep 14:30
   Ashcombe Halt   pass 14:38
   Millford        arr 14:46  dep 14:48
   Kings Barton    pass 14:57
   Highmoor        arr 15:08
 
-train 1Z91 up
+train 1Z91 up steam label Dining
   Highmoor        dep 15:30
   Kings Barton    pass 15:39
   Millford        arr 15:48  dep 15:50

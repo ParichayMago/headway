@@ -171,7 +171,8 @@ void test_problems() {
                               "train 1 up\n Beta Halt dep 10:30\n Alpha arr 10:35\n"),
                 "10: train 1 is already used on line 7\n");
     CHECK_EQUAL(problems_with("train 1 sideways\n"), "7: a train starts with: train <code> down or up, then the name of its running times if they "
-                "are to be worked out, e.g. train 2T01 down steam\n");
+                "are to be worked out, then label and a label if it has one, e.g. train 5Z01 down steam "
+                "label ECS\n");
     CHECK_EQUAL(problems_with("train 1 down\n Alpha 10:00\n"),
                 "8: expected a station name followed by arr, dep or pass times, e.g. Millford arr 10:18 dep 10:20\n");
     CHECK_EQUAL(problems_with("train 1 down\n Alpha dep 25:00\n Beta Halt arr 10:05\n"),
@@ -321,6 +322,49 @@ void test_worked_out_problems() {
                 "running steam down 7 6 8 9\n");
 }
 
+void test_render_running_and_labels() {
+    auto result = parse(timed_line +
+                        "train 2T01 down STEAM\n Alpha dep 10:00\n Delta\n"
+                        "train 1T03 down railcar label Shuttle\n Alpha dep 11:00\n Gamma\n"
+                        "train 0Z05 down label LE\n Alpha dep 12:00\n Beta Halt pass 12:05\n Gamma arr 12:10\n");
+    CHECK(result.problems.empty());
+    CHECK(result.timetable.trains[0].running == "steam");
+    CHECK(result.timetable.trains[1].label == "Shuttle");
+    CHECK_EQUAL(render_working_timetable(result.timetable),
+                "Working timetable\n"
+                "\n"
+                "DOWN TRAINS  Alpha to Delta\n"
+                "\n"
+                "Mileage  Station              2T01     1T03   0Z05\n"
+                "                             steam  railcar\n"
+                "                                    Shuttle     LE\n"
+                "--------------------------------------------------\n"
+                "0m 00ch  Alpha         dep   10:00    11:00  12:00\n"
+                "2m 00ch  Beta Halt     arr   10:07    11:06\n"
+                "                       dep   10:08    11:07\n"
+                "                       pass                  12:05\n"
+                "4m 00ch  Gamma (loop)  arr   10:14    11:12  12:10\n"
+                "                       dep   10:16\n"
+                "6m 00ch  Delta         arr   10:24\n"
+                "\n"
+                "UP TRAINS  Delta to Alpha\n"
+                "\n"
+                "No up trains.\n");
+    // Labels can be more than one word, and widen the column to fit.
+    auto wide = parse(timed_line + "train 1 down steam label Dining special\n Alpha dep 10:00\n Beta Halt\n");
+    CHECK(wide.problems.empty());
+    CHECK(wide.timetable.trains[0].label == "Dining special");
+    const std::string wide_text = render_working_timetable(wide.timetable);
+    CHECK(wide_text.find('\n' + std::string(29, ' ') + "Dining special\n") != std::string::npos);
+    CHECK(wide_text.find("\n0m 00ch  Alpha         dep " + std::string(11, ' ') + "10:00\n") != std::string::npos);
+    CHECK_EQUAL(problems_with_timed("train 1 down steam label\n Alpha dep 10:00\n Delta\n"),
+                "8: 'label' needs a label after it, e.g. label ECS\n");
+    CHECK_EQUAL(problems_with_timed("train 1 label ECS\n Alpha dep 10:00\n Delta\n"),
+                "8: a train starts with: train <code> down or up, then the name of its running times if they "
+                "are to be worked out, then label and a label if it has one, e.g. train 5Z01 down steam "
+                "label ECS\n");
+}
+
 void test_example_file() {
     std::ifstream in(HEADWAY_EXAMPLES_DIR "/sample-day.txt");
     CHECK(in.good());
@@ -328,7 +372,7 @@ void test_example_file() {
     for (const auto& p : result.problems) std::cerr << "sample-day.txt:" << p.line << ": " << p.message << '\n';
     CHECK(result.problems.empty());
     CHECK(result.timetable.stations.size() == 5);
-    CHECK(result.timetable.trains.size() == 10);
+    CHECK(result.timetable.trains.size() == 11);
 }
 
 }  // namespace
@@ -341,6 +385,7 @@ int main() {
     test_problems();
     test_worked_out_times();
     test_worked_out_problems();
+    test_render_running_and_labels();
     test_example_file();
     if (failures > 0) {
         std::cerr << failures << " check(s) failed\n";

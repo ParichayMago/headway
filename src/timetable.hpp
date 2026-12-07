@@ -50,6 +50,7 @@ struct Train {
     std::string code;
     Direction direction = Direction::Down;
     std::string running;      // name of its RunningTimes; empty if typed out in full
+    std::string label;        // the timetabler's own note for the column, such as ECS
     std::vector<Call> calls;  // every station from start to finish, with all times filled in
     int line = 0;
 };

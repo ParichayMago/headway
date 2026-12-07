@@ -60,7 +60,14 @@ train 2T01 down steam
   Millford        dep 10:18        # waits to cross 2T02
   Highmoor
 
-train 1Z90 down
+train 5T00 down steam label ECS
+  Wellsbridge     dep 08:40
+  Ashcombe Halt   pass
+  Millford        pass
+  Kings Barton    pass
+  Highmoor
+
+train 1Z90 down label Dining
   Wellsbridge     dep 14:30
   Ashcombe Halt   pass 14:38
   Millford        arr 14:46  dep 14:48
@@ -82,9 +89,15 @@ train 1Z90 down
   the line. Times run from leaving one station to arriving at the next, and a
   train that passes a station without stopping takes the same time.
 - `train` gives the train's code and whether it runs `down` (from the first
-  station towards the last) or `up`. The lines after it list stations, one
+  station towards the last) or `up`. Next comes the name of its running
+  times, if it has them, then `label` and a short label of your own if you
+  want one, such as `ECS` or `LE`. The lines after it list stations, one
   per line, in the order the train reaches them. The first is where it
   starts, with a `dep` time, and the last is where it terminates.
+
+Each train's column in the printed timetable is headed by its code, the
+name of its running times (such as `steam` or `railcar`) underneath, and
+its label under that.
 
 ### Trains with running times worked out
 
@@ -110,16 +123,19 @@ allow.
 
 ### Trains typed out in full
 
-Leave off the running times, as for a special, and give every station
-between where the train starts and where it terminates a time:
+For a special, give every station between where the train starts and where
+it terminates a time:
 
 - `dep` only where the train starts,
 - `arr` only where it terminates,
 - `arr` and/or `dep` where it calls, or `arr` with a `stand`,
 - `pass` where it runs through without stopping.
 
-Nothing is worked out for these trains, and they aren't checked against the
-running times.
+You can still name the running times, as in `train 1Z90 down steam`, so
+that they're printed under the train's number. headway then checks that none
+of the given times is sooner than the running times allow. If a special is
+faster than the usual running times, leave the name off. The column then
+shows no running times, so use a label to say what the train is.
 
 ### Names and times
 

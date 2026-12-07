@@ -98,7 +98,9 @@ void render_direction(std::ostringstream& out, const Timetable& tt, Direction di
     }
     const std::size_t kind_width = 4;
     std::vector<std::size_t> cell_widths;
-    for (const Train* train : trains) cell_widths.push_back(std::max<std::size_t>(5, train->code.size()));
+    for (const Train* train : trains) {
+        cell_widths.push_back(std::max({std::size_t{5}, train->code.size(), train->running.size(), train->label.size()}));
+    }
 
     auto line = [&](const std::string& mileage, const std::string& station, const std::string& kind,
                     const std::vector<std::string>& cells) {
@@ -109,9 +111,21 @@ void render_direction(std::ostringstream& out, const Timetable& tt, Direction di
     };
 
     std::vector<std::string> codes;
-    for (const Train* train : trains) codes.push_back(train->code);
+    std::vector<std::string> runnings;
+    std::vector<std::string> labels;
+    for (const Train* train : trains) {
+        codes.push_back(train->code);
+        runnings.push_back(train->running);
+        labels.push_back(train->label);
+    }
+    auto any = [](const std::vector<std::string>& cells) {
+        return std::any_of(cells.begin(), cells.end(), [](const std::string& c) { return !c.empty(); });
+    };
     const std::string heading = line(mileage_heading, station_heading, "", codes);
-    out << heading << '\n' << std::string(heading.size(), '-') << '\n';
+    out << heading << '\n';
+    if (any(runnings)) out << line("", "", "", runnings) << '\n';
+    if (any(labels)) out << line("", "", "", labels) << '\n';
+    out << std::string(heading.size(), '-') << '\n';
     for (const Row& row : rows) out << line(row.mileage, row.station, row.kind, row.cells) << '\n';
 }
 

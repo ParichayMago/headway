@@ -154,6 +154,7 @@ private:
     int day_line_ = 0;
     std::vector<std::vector<WrittenCall>> written_;  // one list per train
     std::vector<bool> train_ok_;
+    bool skip_calls_ = false;  // the train line couldn't be read, so neither can its stations
     std::set<std::string> bad_running_;  // folded names of running times with problems
     std::set<std::size_t> missing_stand_reported_;
 
@@ -277,15 +278,25 @@ private:
         Train train;
         train.line = line;
         bool ok = true;
-        if ((words.size() != 3 && words.size() != 4) || (words[2] != "down" && words[2] != "up")) {
+        auto label_at = std::find(words.begin(), words.end(), "label");
+        const std::size_t header_size = static_cast<std::size_t>(label_at - words.begin());
+        if ((header_size != 3 && header_size != 4) || (words[2] != "down" && words[2] != "up")) {
             problem(line,
                     "a train starts with: train <code> down or up, then the name of its running times if they "
-                    "are to be worked out, e.g. train 2T01 down steam");
+                    "are to be worked out, then label and a label if it has one, e.g. train 5Z01 down steam "
+                    "label ECS");
             ok = false;
+            skip_calls_ = true;
+        } else if (label_at != words.end() && label_at + 1 == words.end()) {
+            problem(line, "'label' needs a label after it, e.g. label ECS");
+            ok = false;
+            skip_calls_ = true;
         } else {
+            skip_calls_ = false;
             train.code = words[1];
             train.direction = words[2] == "down" ? Direction::Down : Direction::Up;
-            if (words.size() == 4) train.running = words[3];
+            if (header_size == 4) train.running = words[3];
+            if (label_at != words.end()) train.label = join_words(words, header_size + 1, words.size());
             for (const auto& other : tt_.trains) {
                 if (other.code == train.code) {
                     problem(line, "train " + train.code + " is already used on line " + std::to_string(other.line));
@@ -300,6 +311,7 @@ private:
     }
 
     void parse_call(const std::vector<std::string>& words, int line) {
+        if (skip_calls_) return;
         const bool worked_out = !tt_.trains.back().running.empty();
         auto fail = [&](std::string message) {
             problem(line, std::move(message));
@@ -475,6 +487,7 @@ private:
         if (!train.running.empty()) {
             running = find_running(train);
             if (!running) return;
+            train.running = running->name;
             minutes = down ? &running->down : &running->up;
         }
 
