@@ -49,6 +49,29 @@ Platforms: checked 5 stations, and none ever has more trains standing than platf
 Single line: checked 3 sections, where trains cross 2 times, and found no clashes
 ```
 
+### Checking several files at once
+
+```sh
+build/headway --check season/*.txt
+```
+
+`--check` prints no timetable, only the problems in each file, each line
+starting with the file's name, then a line saying how many it found, or
+that it found none. A file with mistakes that stop it being read lists them
+instead, and a file with no trains, such as a line file the others include,
+says there is nothing to check. With more than one file it ends with a count:
+
+```
+red.txt: 1T06 leaves Highmoor at 12:32, only 2 minutes after 1T05 arrives there at 12:30 to form it, but railcar trains take 4 minutes to turn round
+red.txt: 1 problem found
+blue.txt: no problems found
+wellsbridge-line.txt: no trains, so there is nothing to check
+Checked 3 files: 2 with no problems and 1 with problems
+```
+
+`headway --check` exits with 0 if no file has any problems, 1 if any does,
+and 2 if any can't be opened, so it can be used in scripts.
+
 ### Where trains cross
 
 Under the times at each station where a train crosses another, the working

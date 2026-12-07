@@ -1,0 +1,11 @@
+# The example day with 2T01 not waiting at Millford for 2T02, so the two
+# meet between Millford and Kings Barton. Used to test headway --check.
+include ../examples/wellsbridge-line.txt
+
+train 2T01 down steam
+  Wellsbridge     dep 10:00
+  Highmoor
+
+train 2T02 up steam
+  Highmoor        dep 10:00
+  Wellsbridge

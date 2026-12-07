@@ -52,3 +52,13 @@ add_test(NAME unit COMMAND headway_tests)
 add_test(NAME sample_day COMMAND headway ${CMAKE_CURRENT_SOURCE_DIR}/examples/sample-day.txt)
 add_test(NAME sample_day_pdf
   COMMAND headway --pdf ${CMAKE_CURRENT_BINARY_DIR}/sample-day.pdf ${CMAKE_CURRENT_SOURCE_DIR}/examples/sample-day.txt)
+
+set(clean_day ${CMAKE_CURRENT_SOURCE_DIR}/examples/sample-day.txt)
+set(clashing_day ${CMAKE_CURRENT_SOURCE_DIR}/tests/clashing-day.txt)
+add_test(NAME check_clean COMMAND headway --check ${clean_day})
+set_tests_properties(check_clean PROPERTIES PASS_REGULAR_EXPRESSION "^[^\n]*sample-day.txt: no problems found\n$")
+add_test(NAME check_several COMMAND headway --check ${clashing_day} ${clean_day})
+set_tests_properties(check_several PROPERTIES PASS_REGULAR_EXPRESSION
+  "clashing-day.txt: 2T02 and 2T01 are both between Millford and Kings Barton from 10:16 to 10:18\n[^\n]*clashing-day.txt: 1 problem found\n[^\n]*sample-day.txt: no problems found\nChecked 2 files: 1 with no problems and 1 with problems\n$")
+add_test(NAME check_fails_with_problems COMMAND headway --check ${clashing_day} ${clean_day})
+set_tests_properties(check_fails_with_problems PROPERTIES WILL_FAIL TRUE)
