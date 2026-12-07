@@ -1,11 +1,8 @@
-#include "clashes.hpp"
-#include "crossings.hpp"
+#include "checks.hpp"
 #include "pdf.hpp"
-#include "platforms.hpp"
 #include "print.hpp"
 #include "render.hpp"
 #include "timetable.hpp"
-#include "turnrounds.hpp"
 
 #include <fstream>
 #include <iostream>
@@ -29,48 +26,17 @@ const char* const usage =
     "what it looked at and what it found.\n"
     "\n"
     "  --pdf OUTPUT.pdf  write the working timetable to OUTPUT.pdf on landscape A4\n"
-    "                    pages instead of printing it\n";
+    "                    pages instead of printing it. While the checks find any\n"
+    "                    problems, every page is marked as a draft not for use,\n"
+    "                    and the problems are listed under the tables.\n";
 
-std::string count_text(std::size_t count, const std::string& one, const std::string& many) {
-    return std::to_string(count) + " " + (count == 1 ? one : many);
-}
-
-// Lists anything that would stop the day being worked as planned, though the
-// timetable can still be printed, then what each check looked at and found.
-void report_checks(const headway::Timetable& timetable, const std::string& path) {
-    const std::vector<headway::ShortTurnround> turnrounds = headway::find_short_turnrounds(timetable);
-    const std::vector<headway::Crowding> crowdings = headway::find_crowded_platforms(timetable);
-    const std::vector<headway::Clash> clashes = headway::find_clashes(timetable);
-    for (const auto& turnround : turnrounds) {
-        std::cerr << path << ": " << headway::describe_turnround(timetable, turnround) << '\n';
+// Lists anything that would stop the day being worked as planned, then what
+// each check looked at and found.
+void report_checks(const headway::Timetable& timetable, const headway::Checks& checks, const std::string& path) {
+    for (const auto& problem : headway::describe_problems(timetable, checks)) {
+        std::cerr << path << ": " << problem << '\n';
     }
-    for (const auto& crowding : crowdings) {
-        std::cerr << path << ": " << headway::describe_crowding(timetable, crowding) << '\n';
-    }
-    for (const auto& clash : clashes) std::cerr << path << ": " << headway::describe_clash(timetable, clash) << '\n';
-
-    std::size_t formed = 0;
-    for (const auto& train : timetable.trains) formed += train.forms ? 1 : 0;
-    std::cerr << "Turnrounds: ";
-    if (formed == 0) {
-        std::cerr << "none checked, as no train says what it forms\n";
-    } else {
-        std::string found = turnrounds.empty() ? (formed == 1 ? "it doesn't leave" : "none leaves")
-                                               : count_text(turnrounds.size(), "leaves", "leave");
-        std::cerr << "checked " << count_text(formed, "train", "trains") << " formed by another, and " << found
-                  << " too soon\n";
-    }
-    std::cerr << "Platforms: checked " << count_text(timetable.stations.size(), "station", "stations") << ", and "
-              << (crowdings.empty() ? std::string("none ever has more trains standing than platforms\n")
-                                    : "found " + count_text(crowdings.size(), "time", "times") +
-                                          " with more trains standing than platforms\n");
-    const std::size_t crossings = headway::find_crossings(timetable).size();
-    std::cerr << "Single line: checked " << count_text(headway::count_sections(timetable), "section", "sections")
-              << (crossings == 0 ? std::string(", where no trains cross")
-                                 : ", where trains cross " + count_text(crossings, "time", "times"))
-              << ", and found "
-              << (clashes.empty() ? std::string("no clashes") : count_text(clashes.size(), "clash", "clashes"))
-              << '\n';
+    for (const auto& line : headway::summarise_checks(timetable, checks)) std::cerr << line << '\n';
 }
 
 }  // namespace
@@ -124,13 +90,15 @@ int main(int argc, char** argv) {
     }
 
     const std::string name = path == "-" ? "<stdin>" : path;
+    const headway::Checks checks = headway::run_checks(result.timetable);
     if (pdf_path.empty()) {
         std::cout << headway::render_working_timetable(result.timetable) << std::flush;
-        report_checks(result.timetable, name);
+        report_checks(result.timetable, checks, name);
         return 0;
     }
 
-    const headway::pdf::Document document = headway::print_working_timetable(result.timetable);
+    const headway::pdf::Document document =
+        headway::print_working_timetable(result.timetable, headway::describe_problems(result.timetable, checks));
     std::ofstream out(pdf_path, std::ios::binary);
     out << headway::pdf::write(document);
     out.close();
@@ -140,6 +108,6 @@ int main(int argc, char** argv) {
     }
     const auto pages = document.pages.size();
     std::cout << "Wrote " << pdf_path << " (" << pages << (pages == 1 ? " page" : " pages") << ")\n" << std::flush;
-    report_checks(result.timetable, name);
+    report_checks(result.timetable, checks, name);
     return 0;
 }

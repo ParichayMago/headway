@@ -1,3 +1,4 @@
+#include "checks.hpp"
 #include "clashes.hpp"
 #include "crossings.hpp"
 #include "pdf.hpp"
@@ -643,6 +644,121 @@ std::string gala_day(int trains_each_way) {
     return text;
 }
 
+// All the texts on a page, as one string per text.
+std::vector<const pdf::Text*> texts_on(const pdf::Page& page, const std::string& text) {
+    std::vector<const pdf::Text*> found;
+    for (const pdf::Text& t : page.texts) {
+        if (t.text == text) found.push_back(&t);
+    }
+    return found;
+}
+
+void test_print_draft() {
+    const std::string stamp = "DRAFT \xE2\x80\x93 NOT FOR USE";
+
+    // Without problems, nothing says draft.
+    std::ifstream in(HEADWAY_EXAMPLES_DIR "/sample-day.txt");
+    auto sample = parse_timetable(in, HEADWAY_EXAMPLES_DIR "/sample-day.txt");
+    CHECK(sample.problems.empty());
+    const pdf::Document clean = print_working_timetable(sample.timetable);
+    CHECK(clean.title.find("DRAFT") == std::string::npos);
+    for (const pdf::Page& page : clean.pages) {
+        for (const pdf::Text& t : page.texts) {
+            CHECK(t.text.find("DRAFT") == std::string::npos && t.text.find("Draft") == std::string::npos);
+        }
+    }
+
+    // With one, every page is stamped, its footer points to the list, and
+    // the problem is listed under the tables.
+    const std::string problem = "Delta has 1 platform, but R1 (forming R2) and 9 are standing there at 13:36";
+    const pdf::Document one = print_working_timetable(sample.timetable, {problem});
+    CHECK(one.title.rfind("DRAFT - ", 0) == 0);
+    CHECK(one.pages.size() == 1);
+    CHECK_ON_PAGE(one);
+    CHECK_PDF_STRUCTURE(pdf::write(one), 1);
+    auto counts = text_counts(one);
+    CHECK(counts[stamp] == 1);
+    CHECK(counts["Problems to put right before this timetable is used"] == 1);
+    CHECK(counts["1."] == 1 && counts[problem] == 1);
+    CHECK(counts["Draft: not for use until the problem listed on page 1 is put right"] == 1);
+    // The list comes below the last table.
+    double lowest_table_text = 0;
+    for (const pdf::Text& t : one.pages[0].texts) {
+        if (t.text == "Wellsbridge") lowest_table_text = std::max(lowest_table_text, t.y);
+    }
+    CHECK(texts_on(one.pages[0], problem).size() == 1 && texts_on(one.pages[0], problem)[0]->y > lowest_table_text);
+
+    // Enough problems run on to further pages, each stamped, and long ones
+    // wrap without leaving the page.
+    std::vector<std::string> problems;
+    for (int i = 0; i < 40; ++i) {
+        std::string text = "Problem " + std::to_string(i + 1) + ":";
+        for (int w = 0; w < (i % 3 == 0 ? 40 : 5); ++w) text += " word" + std::to_string(w);
+        problems.push_back(text);
+    }
+    const pdf::Document many = print_working_timetable(sample.timetable, problems);
+    CHECK(many.pages.size() >= 2);
+    CHECK_ON_PAGE(many);
+    CHECK_PDF_STRUCTURE(pdf::write(many), many.pages.size());
+    counts = text_counts(many);
+    CHECK(counts[stamp] == static_cast<int>(many.pages.size()));
+    // The list starts on the page with problem 1, and each page it runs on to
+    // repeats its heading.
+    std::size_t list_page = many.pages.size();
+    for (std::size_t p = 0; p < many.pages.size() && list_page == many.pages.size(); ++p) {
+        if (!texts_on(many.pages[p], "1.").empty()) list_page = p;
+    }
+    CHECK(list_page < many.pages.size());
+    const int list_pages = static_cast<int>(many.pages.size() - list_page);
+    CHECK(counts["Draft: not for use until the 40 problems listed on page " + std::to_string(list_page + 1) +
+                 " are put right"] == static_cast<int>(many.pages.size()));
+    CHECK(counts["Problems to put right before this timetable is used"] == list_pages);
+    CHECK(counts["  (continued)"] == list_pages - 1);
+    // Each problem's lines, joined back up, are the problem.
+    std::size_t next = 0;
+    std::string joined;
+    for (const pdf::Page& page : many.pages) {
+        for (const pdf::Text& t : page.texts) {
+            if (t.text == std::to_string(next + 1) + ".") {
+                if (next > 0) CHECK_EQUAL(joined, problems[next - 1]);
+                joined.clear();
+                ++next;
+            } else if (next > 0 && t.font == pdf::Font::Regular && t.size == 10 && t.y > 36 + 40) {
+                joined += (joined.empty() ? "" : " ") + t.text;
+            }
+            CHECK(t.y <= many.height - 36 - 14 + 0.01 || t.size == 8.5);  // clear of the footer
+        }
+    }
+    CHECK(next == problems.size());
+    CHECK_EQUAL(joined, problems.back());
+
+    // The stamp sits clear of the header's own text, with or without a railway name.
+    for (const pdf::Document* doc : {&one, &many}) {
+        for (const pdf::Page& page : doc->pages) {
+            const auto stamps = texts_on(page, stamp);
+            CHECK(stamps.size() == 1);
+            for (const pdf::Text& t : page.texts) {
+                if (&t == stamps[0] || t.y > 36 + 40) continue;
+                CHECK(t.x + pdf::text_width(t.font, t.size, t.text) < stamps[0]->x);
+            }
+        }
+    }
+    Timetable unnamed = sample.timetable;
+    unnamed.railway.clear();
+    const pdf::Document plain = print_working_timetable(unnamed, {problem});
+    CHECK_ON_PAGE(plain);
+    double rule_y = 0;
+    for (const pdf::Line& l : plain.pages[0].lines) {
+        if (l.y1 == l.y2 && l.x1 == 36 && l.x2 == plain.width - 36) {
+            rule_y = l.y1;
+            break;
+        }
+    }
+    for (const pdf::Line& l : plain.pages[0].lines) {
+        if (l.width == 1.5) CHECK(std::max(l.y1, l.y2) < rule_y);
+    }
+}
+
 void test_print_carries_over() {
     auto result = parse(gala_day(40));
     CHECK(result.problems.empty());
@@ -1125,6 +1241,45 @@ void test_platforms() {
                 "Delta has 1 platform, but E1 and E2 are standing there at 10:10\n");
 }
 
+void test_checks() {
+    std::ifstream in(HEADWAY_EXAMPLES_DIR "/sample-day.txt");
+    auto sample = parse_timetable(in, HEADWAY_EXAMPLES_DIR "/sample-day.txt");
+    const Checks clean = run_checks(sample.timetable);
+    CHECK(!clean.any());
+    CHECK(describe_problems(sample.timetable, clean).empty());
+    std::string summary;
+    for (const std::string& line : summarise_checks(sample.timetable, clean)) summary += line + "\n";
+    CHECK_EQUAL(summary,
+                "Turnrounds: checked 8 trains formed by another, and none leaves too soon\n"
+                "Platforms: checked 5 stations, and none ever has more trains standing than platforms\n"
+                "Single line: checked 3 sections, where trains cross 2 times, and found no clashes\n");
+
+    // One of each, listed turnrounds first, then platforms, then the single line.
+    auto result = parse(turnround_line +
+                        "train 1 down railcar\n  Alpha dep 09:30\n  Beta Halt pass\n  Gamma pass\n  Delta forms 2\n"
+                        "train 2 up railcar\n  Delta dep 09:50\n  Alpha\n"
+                        "train 3 down steam\n  Alpha dep 09:28\n  Beta Halt pass\n  Gamma pass\n  Delta\n");
+    CHECK(result.problems.empty());
+    const Checks found = run_checks(result.timetable);
+    CHECK(found.any());
+    std::string problems;
+    for (const std::string& p : describe_problems(result.timetable, found)) problems += p + "\n";
+    CHECK_EQUAL(problems,
+                "2 leaves Delta at 09:50, only 2 minutes after 1 arrives there at 09:48 to form it, but railcar "
+                "trains take 4 minutes to turn round\n"
+                "Delta has 1 platform, but 1 (forming 2) and 3 are standing there at 09:49\n"
+                "3 and 1 are both between Alpha and Gamma from 09:30 to 09:41\n"
+                "1 and 3 are both between Gamma and Delta from 09:41 to 09:48\n"
+                "2 enters the section between Gamma and Delta at 09:50, only 1 minute after 3 leaves it at 09:49, "
+                "but the token takes 2 minutes to hand over\n");
+    summary.clear();
+    for (const std::string& line : summarise_checks(result.timetable, found)) summary += line + "\n";
+    CHECK_EQUAL(summary,
+                "Turnrounds: checked 1 train formed by another, and 1 leaves too soon\n"
+                "Platforms: checked 4 stations, and found 1 time with more trains standing than platforms\n"
+                "Single line: checked 2 sections, where no trains cross, and found 3 clashes\n");
+}
+
 void test_example_file() {
     std::ifstream in(HEADWAY_EXAMPLES_DIR "/sample-day.txt");
     CHECK(in.good());
@@ -1163,6 +1318,8 @@ int main() {
     test_example_file();
     test_pdf_writer();
     test_print_sample();
+    test_print_draft();
+    test_checks();
     test_print_carries_over();
     test_print_long_line();
     if (failures > 0) {

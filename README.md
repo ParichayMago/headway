@@ -162,6 +162,15 @@ no times in. Parts follow one another down the page while there is room,
 so an ordinary day usually fits on one sheet, with the down trains above the
 up. Every page carries the railway's name, the day and a page number.
 
+While the checks find any problems with the day (a turnround too short,
+too many trains at a station, or a clash on the single line), every page
+of the PDF is stamped "DRAFT – NOT FOR USE" at the top, and its foot says
+the timetable is not for use until the problems are put right, giving the
+page they're listed on. The problems are listed under the tables, numbered,
+going on to further pages if need be, so a sheet with a clash on it can't be
+mistaken for a finished one. Once they're all put right, the PDF is printed
+without any of this.
+
 The PDF uses the Helvetica font built into every PDF reader. That font
 covers English and Western European letters, such as é; any other
 characters in station names, labels or headings print as `?`.

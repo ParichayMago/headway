@@ -61,7 +61,9 @@ void render_direction(std::ostringstream& out, const Timetable& tt, Direction di
                       static_cast<std::size_t>(widest_word(column.label, characters))}));
     }
     for (const TableRow& row : table.rows) {
-        for (std::size_t t = 0; t < row.cells.size(); ++t) cell_widths[t] = std::max(cell_widths[t], row.cells[t].size());
+        for (std::size_t t = 0; t < row.cells.size(); ++t) {
+            cell_widths[t] = std::max(cell_widths[t], row.cells[t].size());
+        }
     }
 
     auto line = [&](const std::string& mileage, const std::string& station, const std::string& kind,

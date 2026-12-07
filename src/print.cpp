@@ -38,6 +38,15 @@ const std::string mileage_heading = "Mileage";
 const std::string station_heading = "Station";
 const std::string loop_suffix = " (loop)";
 
+const std::string draft_stamp = "DRAFT \xE2\x80\x93 NOT FOR USE";  // with an en dash
+constexpr double stamp_size = 12;
+constexpr double stamp_padding = 3;
+constexpr double stamp_rule = 1.5;
+constexpr double problem_size = 10;
+constexpr double problem_line_height = 13;
+constexpr double problem_gap = 4;
+constexpr double problem_indent = 20;
+
 // Baseline for text in a row of the given height starting at top.
 double baseline(double top, double height, double size) { return top + (height + size * 0.72) / 2; }
 
@@ -52,12 +61,13 @@ struct Block {
 
 class Printer {
 public:
-    explicit Printer(const Timetable& tt) : tt_(tt) {}
+    Printer(const Timetable& tt, const std::vector<std::string>& problems) : tt_(tt), problems_(problems) {}
 
     pdf::Document run() {
         doc_.width = page_width;
         doc_.height = page_height;
         doc_.title = tt_.railway.empty() ? timetable_subtitle(tt_) : tt_.railway + " - " + timetable_subtitle(tt_);
+        if (draft()) doc_.title = "DRAFT - " + doc_.title;
 
         tables_.push_back(build_direction_table(tt_, Direction::Down));
         tables_.push_back(build_direction_table(tt_, Direction::Up));
@@ -76,12 +86,15 @@ public:
             draw_block(block, y);
             y += height + block_gap;
         }
+        if (draft()) draw_problems(y);
         add_footers();
         return std::move(doc_);
     }
 
 private:
     const Timetable& tt_;
+    const std::vector<std::string>& problems_;
+    std::size_t problems_page_ = 0;  // where the list of problems starts
     pdf::Document doc_;
     std::vector<DirectionTable> tables_;
     std::deque<DirectionTable> parts_;  // each part's trains, with only the rows they use
@@ -90,6 +103,7 @@ private:
     double kind_width_ = 0;
 
     pdf::Page& page() { return doc_.pages.back(); }
+    bool draft() const { return !problems_.empty(); }
 
     void text(double x, double y, Font font, double size, const std::string& s) {
         if (!s.empty()) page().texts.push_back({x, y, font, size, s});
@@ -247,6 +261,69 @@ private:
         }
         text(margin, y + subtitle_size + 2, Font::Regular, subtitle_size, timetable_subtitle(tt_));
         line(margin, y + 18, page_width - margin, y + 18, heavy_rule);
+        if (draft()) draw_stamp();
+    }
+
+    // A boxed stamp at the top right of the page, above the rule under the
+    // header even when there is no railway name to make the header taller.
+    void draw_stamp() {
+        const double width = pdf::text_width(Font::Bold, stamp_size, draft_stamp) + 2 * stamp_padding;
+        const double right = page_width - margin;
+        const double left = right - width;
+        const double top = margin;
+        const double text_baseline = top + stamp_size;
+        const double bottom = text_baseline + stamp_padding;
+        text(left + stamp_padding, text_baseline, Font::Bold, stamp_size, draft_stamp);
+        line(left, top, right, top, stamp_rule);
+        line(left, bottom, right, bottom, stamp_rule);
+        line(left, top, left, bottom, stamp_rule);
+        line(right, top, right, bottom, stamp_rule);
+    }
+
+    static std::vector<std::string> problem_lines(const std::string& problem) {
+        return wrap_words(problem, page_width - 2 * margin - problem_indent,
+                          [](const std::string& s) { return pdf::text_width(Font::Regular, problem_size, s); });
+    }
+
+    // Lists the problems under the tables, starting at y, numbered so the
+    // footer can point to them, and going on to further pages as needed.
+    void draw_problems(double y) {
+        bool started = false;
+        for (std::size_t i = 0; i < problems_.size(); ++i) {
+            const std::vector<std::string> lines = problem_lines(problems_[i]);
+            const double height = problem_line_height * static_cast<double>(lines.size()) + problem_gap;
+            const double heading = started ? 0 : block_heading_height;
+            if (y + heading + height > content_bottom() && y > content_top()) {
+                start_page();
+                y = content_top();
+                if (started) {
+                    problems_heading(y, true);
+                    y += block_heading_height;
+                }
+            }
+            if (!started) {
+                problems_page_ = doc_.pages.size() - 1;
+                problems_heading(y, false);
+                y += block_heading_height;
+                started = true;
+            }
+            const double first_baseline = baseline(y, problem_line_height, problem_size);
+            text(margin, first_baseline, Font::Bold, problem_size, std::to_string(i + 1) + ".");
+            for (std::size_t l = 0; l < lines.size(); ++l) {
+                text(margin + problem_indent, first_baseline + problem_line_height * static_cast<double>(l),
+                     Font::Regular, problem_size, lines[l]);
+            }
+            y += height;
+        }
+    }
+
+    void problems_heading(double top, bool continued) {
+        const std::string heading = "Problems to put right before this timetable is used";
+        text(margin, top + heading_size + 2, Font::Bold, heading_size, heading);
+        if (continued) {
+            text(margin + pdf::text_width(Font::Bold, heading_size, heading), top + heading_size + 2, Font::Regular,
+                 heading_size, "  (continued)");
+        }
     }
 
     void add_footers() {
@@ -256,6 +333,14 @@ private:
             const double width = pdf::text_width(Font::Regular, small_size, label);
             doc_.pages[p].texts.push_back(
                 {page_width - margin - width, page_height - margin, Font::Regular, small_size, label});
+            if (draft()) {
+                const std::size_t n = problems_.size();
+                const std::string problems = n == 1 ? "problem" : std::to_string(n) + " problems";
+                const std::string draft = "Draft: not for use until the " + problems + " listed on page " +
+                                          std::to_string(problems_page_ + 1) + (n == 1 ? " is" : " are") +
+                                          " put right";
+                doc_.pages[p].texts.push_back({margin, page_height - margin, Font::Bold, small_size, draft});
+            }
         }
     }
 
@@ -364,6 +449,8 @@ private:
 
 }  // namespace
 
-pdf::Document print_working_timetable(const Timetable& timetable) { return Printer(timetable).run(); }
+pdf::Document print_working_timetable(const Timetable& timetable, const std::vector<std::string>& problems) {
+    return Printer(timetable, problems).run();
+}
 
 }  // namespace headway

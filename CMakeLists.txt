@@ -30,6 +30,7 @@ add_library(headway_core STATIC
   src/turnrounds.cpp
   src/platforms.cpp
   src/crossings.cpp
+  src/checks.cpp
   src/table.cpp
   src/render.cpp
   src/pdf.cpp
