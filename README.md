@@ -47,35 +47,85 @@ railway Wellsbridge Valley Railway
 day Saturday 3 April 2027
 
 station  0m 00ch   Wellsbridge
-station  2m 20ch   Ashcombe Halt
-station  4m 40ch   Millford        loop
-station  6m 70ch   Kings Barton    loop
+station  2m 20ch   Ashcombe Halt          stand 1
+station  4m 40ch   Millford        loop   stand 2
+station  6m 70ch   Kings Barton    loop   stand 2
 station  9m 05ch   Highmoor
 
-train 2T01 down
+running  steam    down  7 6 8 9
+running  steam    up    8 8 6 7
+
+train 2T01 down steam
   Wellsbridge     dep 10:00
-  Ashcombe Halt   arr 10:08  dep 10:09
-  Millford        arr 10:18  dep 10:20
-  Kings Barton    arr 10:29  dep 10:30
-  Highmoor        arr 10:40
+  Millford        dep 10:18        # waits to cross 2T02
+  Highmoor
+
+train 1Z90 down
+  Wellsbridge     dep 14:30
+  Ashcombe Halt   pass 14:38
+  Millford        arr 14:46  dep 14:48
+  Kings Barton    pass 14:57
+  Highmoor        arr 15:08
 ```
 
 - `railway` and `day` give the headings printed at the top. Both are optional.
 - `station` gives a mileage in miles and chains (`4m 40ch`, `4m40ch` or just
   `9m`), then the station's name. Put `loop` at the end if it has a passing
-  loop. List the stations in order from the up end of the line to the down
-  end. The mileages must keep going up, or keep going down, along the list.
+  loop, and `stand` with a number of minutes for how long trains usually
+  stand there. List the stations in order from the up end of the line to the
+  down end. The mileages must keep going up, or keep going down, along the
+  list.
+- `running` gives a name for a set of running times, such as `steam` or
+  `railcar`, then `down` or `up`, then the minutes a train takes over each
+  stretch between stations. The stretches are listed in the order a train in
+  that direction runs over them, so the up times start from the down end of
+  the line. Times run from leaving one station to arriving at the next, and a
+  train that passes a station without stopping takes the same time.
 - `train` gives the train's code and whether it runs `down` (from the first
-  station towards the last) or `up`. The lines after it give the train's
-  times, one station per line, in the order it reaches them:
-  - `dep` only where the train starts,
-  - `arr` only where it terminates,
-  - `arr` and/or `dep` where it calls,
-  - `pass` where it runs through without stopping.
+  station towards the last) or `up`. The lines after it list stations, one
+  per line, in the order the train reaches them. The first is where it
+  starts, with a `dep` time, and the last is where it terminates.
 
-  Every station between where the train starts and where it terminates needs
-  a time. Station names can be written in any case. Times use the 24-hour
-  clock and can be written as `09:45`, `9:45`, `09.45` or `0945`.
+### Trains with running times worked out
+
+Put the name of the running times after the direction, as in
+`train 2T01 down steam`. Give the time the train starts, and list where it
+terminates (with `arr` or just its name). headway works out the rest:
+the train calls at every station in between, standing for the station's
+usual stand.
+
+List a station in between only to change what happens there:
+
+- `dep 10:18` sets when the train leaves, for example when it waits to cross
+  another train,
+- `stand 4` makes it stand that many minutes instead of the usual,
+- `arr 10:15` sets when it arrives, for example to allow extra time on the
+  stretch before,
+- `pass` makes it run through without stopping. You can give a time, such as
+  `pass 12:07`, or leave it to be worked out.
+
+Times that come after a given time are worked out from it. headway reports a
+problem if a given arrival or passing time is sooner than the running times
+allow.
+
+### Trains typed out in full
+
+Leave off the running times, as for a special, and give every station
+between where the train starts and where it terminates a time:
+
+- `dep` only where the train starts,
+- `arr` only where it terminates,
+- `arr` and/or `dep` where it calls, or `arr` with a `stand`,
+- `pass` where it runs through without stopping.
+
+Nothing is worked out for these trains, and they aren't checked against the
+running times.
+
+### Names and times
+
+Station names and the names of running times can be written in any case.
+Times use the 24-hour clock and can be written as `09:45`, `9:45`, `09.45`
+or `0945`.
 
 Trains in each direction are printed in order of their departure from where
 they start, and any trains that depart at the same time appear in the order

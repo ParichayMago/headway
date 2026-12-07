@@ -6,11 +6,14 @@
 #include <istream>
 #include <map>
 #include <regex>
+#include <set>
 #include <sstream>
 
 namespace headway {
 
 namespace {
+
+constexpr Time midnight = 24 * 60;
 
 std::vector<std::string> words_of(const std::string& line) {
     std::istringstream in(line);
@@ -29,7 +32,7 @@ std::string join_words(const std::vector<std::string>& words, std::size_t from, 
     return joined;
 }
 
-// Station names match regardless of case; spacing is already normalised by words_of.
+// Names match regardless of case; spacing is already normalised by words_of.
 std::string fold(const std::string& name) {
     std::string folded = name;
     for (char& c : folded) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -39,6 +42,12 @@ std::string fold(const std::string& name) {
 bool all_digits(const std::string& text) {
     return !text.empty() &&
            std::all_of(text.begin(), text.end(), [](unsigned char c) { return std::isdigit(c) != 0; });
+}
+
+// A whole number of minutes, kept small enough that sums can't overflow.
+std::optional<int> parse_minutes(const std::string& text) {
+    if (!all_digits(text) || text.size() > 3) return std::nullopt;
+    return std::stoi(text);
 }
 
 // Reads a mileage such as "4m40ch", "4m 40ch" or "9m" starting at words[i],
@@ -61,11 +70,38 @@ std::optional<int> read_mileage(const std::vector<std::string>& words, std::size
     return miles * 80 + chains;
 }
 
-bool is_time_keyword(const std::string& word) {
-    return word == "arr" || word == "dep" || word == "pass";
+bool is_call_keyword(const std::string& word) {
+    return word == "arr" || word == "dep" || word == "pass" || word == "stand";
 }
 
 const char* direction_name(Direction d) { return d == Direction::Down ? "down" : "up"; }
+
+const char* train_kind(Direction d) { return d == Direction::Down ? "a down train" : "an up train"; }
+
+std::string minutes_text(int minutes) { return std::to_string(minutes) + (minutes == 1 ? " minute" : " minutes"); }
+
+std::string list_text(const std::vector<std::string>& items) {
+    std::string list;
+    for (std::size_t i = 0; i < items.size(); ++i) {
+        if (i > 0) list += i + 1 == items.size() ? " and " : ", ";
+        list += items[i];
+    }
+    return list;
+}
+
+// A station line in a train, as written.
+struct WrittenCall {
+    std::string name;
+    std::size_t station = 0;
+    bool arr = false;
+    bool dep = false;
+    bool pass = false;
+    std::optional<Time> arr_time;
+    std::optional<Time> dep_time;
+    std::optional<Time> pass_time;
+    std::optional<int> stand;
+    int line = 0;
+};
 
 struct Event {
     const char* kind;
@@ -103,7 +139,8 @@ public:
             parse_line(words, line_no);
         }
         check_stations();
-        resolve_and_check_trains();
+        check_running();
+        resolve_and_build_trains();
         std::stable_sort(result_.problems.begin(), result_.problems.end(),
                          [](const Problem& a, const Problem& b) { return a.line < b.line; });
         return std::move(result_);
@@ -115,7 +152,10 @@ private:
     bool in_train_ = false;
     int railway_line_ = 0;
     int day_line_ = 0;
+    std::vector<std::vector<WrittenCall>> written_;  // one list per train
     std::vector<bool> train_ok_;
+    std::set<std::string> bad_running_;  // folded names of running times with problems
+    std::set<std::size_t> missing_stand_reported_;
 
     void problem(int line, std::string message) { result_.problems.push_back({line, std::move(message)}); }
 
@@ -130,12 +170,16 @@ private:
         } else if (keyword == "station") {
             in_train_ = false;
             parse_station(words, line);
+        } else if (keyword == "running") {
+            in_train_ = false;
+            parse_running(words, line);
         } else if (keyword == "train") {
             parse_train(words, line);
         } else if (in_train_) {
             parse_call(words, line);
         } else {
-            problem(line, "don't understand this line; expected it to start with railway, day, station or train");
+            problem(line,
+                    "don't understand this line; expected it to start with railway, day, station, running or train");
         }
     }
 
@@ -160,21 +204,30 @@ private:
             problem(line, "station needs a mileage in miles and chains before the name, e.g. station 4m 40ch Millford");
             return;
         }
+        Station station;
+        station.chains = *chains;
+        station.line = line;
         std::size_t end = words.size();
-        bool loop = false;
-        if (end > i && words[end - 1] == "loop") {
-            loop = true;
-            --end;
+        while (end > i) {
+            if (words[end - 1] == "loop" && !station.loop) {
+                station.loop = true;
+                end -= 1;
+            } else if (end - i >= 2 && words[end - 2] == "stand" && !station.stand) {
+                station.stand = parse_minutes(words[end - 1]);
+                if (!station.stand) {
+                    problem(line, "'stand' needs a number of minutes after it, e.g. stand 2");
+                    return;
+                }
+                end -= 2;
+            } else {
+                break;
+            }
         }
         if (end == i) {
             problem(line, "station needs a name after the mileage");
             return;
         }
-        Station station;
         station.name = join_words(words, i, end);
-        station.chains = *chains;
-        station.loop = loop;
-        station.line = line;
         for (const auto& other : tt_.stations) {
             if (fold(other.name) == fold(station.name)) {
                 problem(line, "station " + station.name + " is already listed on line " + std::to_string(other.line));
@@ -184,17 +237,55 @@ private:
         tt_.stations.push_back(station);
     }
 
+    void parse_running(const std::vector<std::string>& words, int line) {
+        if (words.size() < 4 || (words[2] != "down" && words[2] != "up")) {
+            problem(line,
+                    "running times are given as: running <name> down or up, then the minutes for each stretch "
+                    "in the order the train runs over them, e.g. running steam down 7 6 8 9");
+            return;
+        }
+        std::vector<int> minutes;
+        for (std::size_t i = 3; i < words.size(); ++i) {
+            auto m = parse_minutes(words[i]);
+            if (!m || *m == 0) {
+                problem(line, "'" + words[i] + "' is not a running time; give each stretch a whole number of minutes");
+                bad_running_.insert(fold(words[1]));
+                return;
+            }
+            minutes.push_back(*m);
+        }
+        auto found = std::find_if(tt_.running.begin(), tt_.running.end(),
+                                  [&](const RunningTimes& r) { return fold(r.name) == fold(words[1]); });
+        if (found == tt_.running.end()) {
+            tt_.running.push_back({});
+            found = tt_.running.end() - 1;
+            found->name = words[1];
+        }
+        const bool down = words[2] == "down";
+        int& seen_on = down ? found->down_line : found->up_line;
+        if (seen_on != 0) {
+            problem(line, found->name + " " + words[2] + " running times are already given on line " +
+                              std::to_string(seen_on));
+            return;
+        }
+        seen_on = line;
+        (down ? found->down : found->up) = minutes;
+    }
+
     void parse_train(const std::vector<std::string>& words, int line) {
         in_train_ = true;
         Train train;
         train.line = line;
         bool ok = true;
-        if (words.size() != 3 || (words[2] != "down" && words[2] != "up")) {
-            problem(line, "a train starts with: train <code> down, or train <code> up");
+        if ((words.size() != 3 && words.size() != 4) || (words[2] != "down" && words[2] != "up")) {
+            problem(line,
+                    "a train starts with: train <code> down or up, then the name of its running times if they "
+                    "are to be worked out, e.g. train 2T01 down steam");
             ok = false;
         } else {
             train.code = words[1];
             train.direction = words[2] == "down" ? Direction::Down : Direction::Up;
+            if (words.size() == 4) train.running = words[3];
             for (const auto& other : tt_.trains) {
                 if (other.code == train.code) {
                     problem(line, "train " + train.code + " is already used on line " + std::to_string(other.line));
@@ -204,57 +295,82 @@ private:
             }
         }
         tt_.trains.push_back(train);
+        written_.emplace_back();
         train_ok_.push_back(ok);
     }
 
     void parse_call(const std::vector<std::string>& words, int line) {
-        Train& train = tt_.trains.back();
+        const bool worked_out = !tt_.trains.back().running.empty();
         auto fail = [&](std::string message) {
             problem(line, std::move(message));
             train_ok_.back() = false;
         };
 
         std::size_t k = 0;
-        while (k < words.size() && !is_time_keyword(words[k])) ++k;
-        if (k == words.size()) {
-            fail("expected a station name followed by arr, dep or pass times, e.g. Millford arr 10:18 dep 10:20");
-            return;
-        }
+        while (k < words.size() && !is_call_keyword(words[k])) ++k;
         if (k == 0) {
             fail("the station name is missing before '" + words[0] + "'");
             return;
         }
-        Call call;
-        call.station_name = join_words(words, 0, k);
+        if (k == words.size() && (!worked_out || parse_time(words.back()))) {
+            fail("expected a station name followed by arr, dep or pass times, e.g. Millford arr 10:18 dep 10:20");
+            return;
+        }
+        WrittenCall call;
+        call.name = join_words(words, 0, k);
         call.line = line;
-        for (; k < words.size(); k += 2) {
-            const std::string& keyword = words[k];
-            if (!is_time_keyword(keyword)) {
-                fail("expected arr, dep or pass but found '" + keyword + "'");
+        while (k < words.size()) {
+            const std::string& keyword = words[k++];
+            if (!is_call_keyword(keyword)) {
+                fail("expected arr, dep, pass or stand but found '" + keyword + "'");
                 return;
             }
-            if (k + 1 >= words.size()) {
-                fail("'" + keyword + "' needs a time after it");
-                return;
+            const bool has_value = k < words.size() && !is_call_keyword(words[k]);
+            if (keyword == "stand") {
+                std::optional<int> minutes = has_value ? parse_minutes(words[k]) : std::nullopt;
+                if (!minutes) {
+                    fail("'stand' needs a number of minutes after it, e.g. stand 5");
+                    return;
+                }
+                if (call.stand) {
+                    fail("'stand' is given twice");
+                    return;
+                }
+                call.stand = minutes;
+                ++k;
+                continue;
             }
-            auto time = parse_time(words[k + 1]);
-            if (!time) {
-                fail("'" + words[k + 1] + "' is not a time; write times as HH:MM on the 24-hour clock, e.g. 09:45");
-                return;
-            }
-            std::optional<Time>& slot =
-                keyword == "arr" ? call.arrive : keyword == "dep" ? call.depart : call.pass;
-            if (slot) {
+            bool& given = keyword == "arr" ? call.arr : keyword == "dep" ? call.dep : call.pass;
+            std::optional<Time>& slot = keyword == "arr" ? call.arr_time : keyword == "dep" ? call.dep_time
+                                                                                            : call.pass_time;
+            if (given) {
                 fail("'" + keyword + "' is given twice");
                 return;
             }
-            slot = time;
+            given = true;
+            if (has_value) {
+                slot = parse_time(words[k]);
+                if (!slot) {
+                    fail("'" + words[k] + "' is not a time; write times as HH:MM on the 24-hour clock, e.g. 09:45");
+                    return;
+                }
+                ++k;
+            } else if (!worked_out) {
+                fail("'" + keyword +
+                     "' needs a time after it; to have times worked out, put the name of the running times "
+                     "after the train's direction, e.g. train 2T01 down steam");
+                return;
+            }
         }
-        if (call.pass && (call.arrive || call.depart)) {
-            fail("a train can't both pass and stop at " + call.station_name + "; use pass on its own, or arr/dep");
+        if (call.pass && (call.arr || call.dep || call.stand)) {
+            fail("a train can't both pass and stop at " + call.name + "; give it either pass or its stop times, not both");
             return;
         }
-        train.calls.push_back(call);
+        if (call.dep && call.stand) {
+            fail("give either a dep time or a stand at " + call.name + ", not both");
+            return;
+        }
+        written_.back().push_back(call);
     }
 
     void check_stations() {
@@ -273,100 +389,238 @@ private:
                                        "; list the stations in order along the line");
             }
         }
+        for (const Station* end : {&tt_.stations.front(), &tt_.stations.back()}) {
+            if (end->stand) {
+                problem(end->line, end->name +
+                                       " is at the end of the line, so no train stands there on its way through; "
+                                       "remove its stand");
+            }
+        }
     }
 
-    void resolve_and_check_trains() {
+    void check_running() {
+        if (tt_.stations.size() < 2) return;
+        const std::size_t stretches = tt_.stations.size() - 1;
+        for (const RunningTimes& running : tt_.running) {
+            for (Direction d : {Direction::Down, Direction::Up}) {
+                const auto& minutes = d == Direction::Down ? running.down : running.up;
+                const int line = d == Direction::Down ? running.down_line : running.up_line;
+                if (line != 0 && minutes.size() != stretches) {
+                    problem(line, running.name + " " + direction_name(d) + " has " + std::to_string(minutes.size()) +
+                                      (minutes.size() == 1 ? " running time" : " running times") +
+                                      ", but there are " + std::to_string(stretches) +
+                                      " stretches between the " + std::to_string(tt_.stations.size()) +
+                                      " stations");
+                    bad_running_.insert(fold(running.name));
+                }
+            }
+        }
+    }
+
+    void resolve_and_build_trains() {
         std::map<std::string, std::size_t> index;
         for (std::size_t i = 0; i < tt_.stations.size(); ++i) index[fold(tt_.stations[i].name)] = i;
+        std::vector<std::string> names;
+        for (const Station& station : tt_.stations) names.push_back(station.name);
 
         for (std::size_t t = 0; t < tt_.trains.size(); ++t) {
             if (!train_ok_[t]) continue;
-            Train& train = tt_.trains[t];
             bool ok = true;
-            for (Call& call : train.calls) {
-                auto found = index.find(fold(call.station_name));
+            for (WrittenCall& call : written_[t]) {
+                auto found = index.find(fold(call.name));
                 if (found == index.end()) {
-                    problem(call.line, "there is no station called " + call.station_name + "; the stations are " +
-                                           station_list());
+                    problem(call.line,
+                            "there is no station called " + call.name + "; the stations are " + list_text(names));
                     ok = false;
                 } else {
                     call.station = found->second;
-                    call.station_name = tt_.stations[found->second].name;
+                    call.name = tt_.stations[found->second].name;
                 }
             }
-            if (ok) check_train(train);
+            if (ok) build_train(tt_.trains[t], written_[t]);
         }
     }
 
-    std::string station_list() const {
-        std::string list;
-        for (std::size_t i = 0; i < tt_.stations.size(); ++i) {
-            if (i > 0) list += i + 1 == tt_.stations.size() ? " and " : ", ";
-            list += tt_.stations[i].name;
+    const RunningTimes* find_running(const Train& train) {
+        auto found = std::find_if(tt_.running.begin(), tt_.running.end(),
+                                  [&](const RunningTimes& r) { return fold(r.name) == fold(train.running); });
+        if (found == tt_.running.end()) {
+            if (bad_running_.count(fold(train.running)) != 0) return nullptr;
+            std::vector<std::string> names;
+            for (const RunningTimes& r : tt_.running) names.push_back(r.name);
+            problem(train.line, "there are no running times called " + train.running +
+                                    (names.empty() ? "; give them with lines such as: running steam down 7 6 8 9"
+                                                   : "; the running times are " + list_text(names)));
+            return nullptr;
         }
-        return list;
+        if (bad_running_.count(fold(found->name)) != 0) return nullptr;
+        const auto& minutes = train.direction == Direction::Down ? found->down : found->up;
+        if (minutes.empty()) {
+            problem(train.line, "train " + train.code + " is " + train_kind(train.direction) +
+                                    ", but there are no " + direction_name(train.direction) + " running times for " +
+                                    found->name);
+            return nullptr;
+        }
+        return &*found;
     }
 
-    void check_train(const Train& train) {
+    // Checks the stations a train was given, then fills in every station from
+    // where it starts to where it terminates, working out any missing times.
+    void build_train(Train& train, const std::vector<WrittenCall>& written) {
         const std::string who = "train " + train.code;
-        if (train.calls.size() < 2) {
-            problem(train.line, who + " needs times at two or more stations");
+        const bool down = train.direction == Direction::Down;
+
+        const RunningTimes* running = nullptr;
+        const std::vector<int>* minutes = nullptr;
+        if (!train.running.empty()) {
+            running = find_running(train);
+            if (!running) return;
+            minutes = down ? &running->down : &running->up;
+        }
+
+        if (written.size() < 2) {
+            problem(train.line, who + " needs at least the station where it starts and the one where it terminates");
             return;
         }
 
-        const Call& first = train.calls.front();
-        const Call& last = train.calls.back();
+        const WrittenCall& first = written.front();
+        const WrittenCall& last = written.back();
         bool ends_ok = true;
-        if (!first.depart || first.arrive || first.pass) {
-            problem(first.line, who + " starts at " + first.station_name + ", so give it only a dep time there");
+        if (!first.dep_time || first.arr || first.pass || first.stand) {
+            problem(first.line, who + " starts at " + first.name + ", so give it only a dep time there");
             ends_ok = false;
         }
-        if (!last.arrive || last.depart || last.pass) {
-            problem(last.line, who + " terminates at " + last.station_name + ", so give it only an arr time there");
+        if (last.dep || last.pass || last.stand || (!running && !last.arr_time)) {
+            problem(last.line, who + " terminates at " + last.name + ", so give it only an arr time there");
             ends_ok = false;
         }
 
-        const long step = train.direction == Direction::Down ? 1 : -1;
-        const std::string towards =
-            train.direction == Direction::Down ? tt_.stations.back().name : tt_.stations.front().name;
-        for (std::size_t i = 1; i < train.calls.size(); ++i) {
-            const Call& prev = train.calls[i - 1];
-            const Call& here = train.calls[i];
+        const long step = down ? 1 : -1;
+        auto next = [down](std::size_t s) { return down ? s + 1 : s - 1; };
+        auto before = [down](std::size_t s) { return down ? s - 1 : s + 1; };
+        const std::string towards = down ? tt_.stations.back().name : tt_.stations.front().name;
+        for (std::size_t i = 1; i < written.size(); ++i) {
+            const WrittenCall& prev = written[i - 1];
+            const WrittenCall& here = written[i];
             long moved = static_cast<long>(here.station) - static_cast<long>(prev.station);
             if (moved == 0) {
-                problem(here.line, who + " lists " + here.station_name + " twice in a row");
+                problem(here.line, who + " lists " + here.name + " twice in a row");
                 return;
             }
             if (moved * step < 0) {
-                problem(here.line, who + (train.direction == Direction::Down ? " is a " : " is an ") +
-                                       direction_name(train.direction) + " train, so after " +
-                                       prev.station_name + " it must head towards " + towards + ", but " +
-                                       here.station_name + " is the other way");
+                problem(here.line, who + " is " + train_kind(train.direction) + ", so after " + prev.name +
+                                       " it must head towards " + towards + ", but " + here.name +
+                                       " is the other way");
                 return;
             }
-            if (moved != step) {
-                const Station& skipped = tt_.stations[static_cast<std::size_t>(static_cast<long>(prev.station) + step)];
+            if (moved != step && !running) {
+                const Station& skipped = tt_.stations[next(prev.station)];
                 problem(here.line, who + " has no time at " + skipped.name + ", which it runs through between " +
-                                       prev.station_name + " and " + here.station_name +
+                                       prev.name + " and " + here.name +
                                        "; give it a pass time if it doesn't stop there");
                 return;
             }
         }
         if (!ends_ok) return;
 
-        std::optional<Event> prev_event;
-        std::string prev_station;
-        for (const Call& call : train.calls) {
-            for (const Event& event : events_of(call)) {
-                if (prev_event && event.time < prev_event->time) {
-                    problem(call.line, who + " would " + describe(event, call.station_name, true) + ", before it " +
-                                           describe(*prev_event, prev_station, false));
+        std::vector<const WrittenCall*> at(tt_.stations.size(), nullptr);
+        for (const WrittenCall& call : written) at[call.station] = &call;
+
+        std::vector<Call> calls;
+        calls.push_back({first.station, std::nullopt, first.dep_time, std::nullopt, first.line});
+        Time last_time = *first.dep_time;
+        for (std::size_t s = next(first.station);; s = next(s)) {
+            const Station& station = tt_.stations[s];
+            const Station& previous = tt_.stations[before(s)];
+            const WrittenCall* given = at[s];
+            const bool terminates = s == last.station;
+            Call call;
+            call.station = s;
+            call.line = given ? given->line : train.line;
+
+            std::optional<Time> earliest;
+            int run = 0;
+            if (minutes) {
+                const std::size_t stretch = down ? s - 1 : s;  // stretch i joins stations i and i + 1
+                run = (*minutes)[down ? stretch : minutes->size() - 1 - stretch];
+                earliest = last_time + run;
+            }
+            auto too_soon = [&](const char* verb, Time time) {
+                problem(call.line, who + " would " + verb + station.name + " at " + format_time(time) + ", but " +
+                                       running->name + " trains take " + minutes_text(run) + " from " +
+                                       previous.name + ", so " + format_time(*earliest) + " is the earliest");
+            };
+
+            if (given && given->pass) {
+                if (given->pass_time && earliest && *given->pass_time < *earliest) {
+                    too_soon("pass ", *given->pass_time);
                     return;
                 }
+                call.pass = given->pass_time ? given->pass_time : earliest;
+            } else {
+                if (given && given->arr_time && earliest && *given->arr_time < *earliest) {
+                    too_soon("arrive at ", *given->arr_time);
+                    return;
+                }
+                call.arrive = given && given->arr_time ? given->arr_time : earliest;
+                if (!terminates) {
+                    std::optional<int> stand = given ? given->stand : std::nullopt;
+                    if (given && given->dep_time) {
+                        call.depart = given->dep_time;
+                    } else if (stand || running) {
+                        if (!stand && !station.stand) {
+                            report_missing_stand(s, train);
+                            return;
+                        }
+                        if (!call.arrive) {
+                            problem(call.line, who + " needs an arr time at " + station.name +
+                                                   " to work out when it leaves after its stand");
+                            return;
+                        }
+                        call.depart = *call.arrive + (stand ? *stand : *station.stand);
+                    }
+                }
+            }
+
+            for (const Event& event : events_of(call)) {
+                if (event.time >= midnight) {
+                    problem(call.line, who + " would run past midnight at " + station.name);
+                    return;
+                }
+                last_time = std::max(last_time, event.time);
+            }
+            calls.push_back(call);
+            if (terminates) break;
+        }
+
+        if (!check_times_in_order(who, calls)) return;
+        train.calls = std::move(calls);
+    }
+
+    void report_missing_stand(std::size_t s, const Train& train) {
+        if (!missing_stand_reported_.insert(s).second) return;
+        const Station& station = tt_.stations[s];
+        problem(station.line, station.name + " needs a usual stand, e.g. stand 1 at the end of its station line, " +
+                                  "for trains such as " + train.code + " that stop there without a dep time or stand " +
+                                  "of their own");
+    }
+
+    bool check_times_in_order(const std::string& who, const std::vector<Call>& calls) {
+        std::optional<Event> prev_event;
+        std::string prev_station;
+        for (const Call& call : calls) {
+            const std::string& name = tt_.stations[call.station].name;
+            for (const Event& event : events_of(call)) {
+                if (prev_event && event.time < prev_event->time) {
+                    problem(call.line, who + " would " + describe(event, name, true) + ", before it " +
+                                           describe(*prev_event, prev_station, false));
+                    return false;
+                }
                 prev_event = event;
-                prev_station = call.station_name;
+                prev_station = name;
             }
         }
+        return true;
     }
 };
 

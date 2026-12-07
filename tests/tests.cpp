@@ -166,22 +166,24 @@ void test_problems() {
                 "8: train 1 starts at Alpha, so give it only a dep time there\n"
                 "9: train 1 terminates at Beta Halt, so give it only an arr time there\n");
     CHECK_EQUAL(problems_with("train 1 down\n Alpha dep 10:00\n"),
-                "7: train 1 needs times at two or more stations\n");
+                "7: train 1 needs at least the station where it starts and the one where it terminates\n");
     CHECK_EQUAL(problems_with("train 1 down\n Alpha dep 10:00\n Beta Halt arr 10:05\n"
                               "train 1 up\n Beta Halt dep 10:30\n Alpha arr 10:35\n"),
                 "10: train 1 is already used on line 7\n");
-    CHECK_EQUAL(problems_with("train 1 sideways\n"), "7: a train starts with: train <code> down, or train <code> up\n");
+    CHECK_EQUAL(problems_with("train 1 sideways\n"), "7: a train starts with: train <code> down or up, then the name of its running times if they "
+                "are to be worked out, e.g. train 2T01 down steam\n");
     CHECK_EQUAL(problems_with("train 1 down\n Alpha 10:00\n"),
                 "8: expected a station name followed by arr, dep or pass times, e.g. Millford arr 10:18 dep 10:20\n");
     CHECK_EQUAL(problems_with("train 1 down\n Alpha dep 25:00\n Beta Halt arr 10:05\n"),
                 "8: '25:00' is not a time; write times as HH:MM on the 24-hour clock, e.g. 09:45\n");
     CHECK_EQUAL(problems_with("train 1 down\n Alpha dep 10:00\n Beta Halt arr 10:05 pass 10:05\n Gamma arr 10:10\n"),
-                "9: a train can't both pass and stop at Beta Halt; use pass on its own, or arr/dep\n");
+                "9: a train can't both pass and stop at Beta Halt; give it either pass or its stop times, not both\n");
     CHECK_EQUAL(problems_with("train 1 down\n Alpha dep 10:00 dep 10:01\n Beta Halt arr 10:05\n"),
                 "8: 'dep' is given twice\n");
-    CHECK_EQUAL(problems_with("train 1 down\n Alpha dep\n"), "8: 'dep' needs a time after it\n");
+    CHECK_EQUAL(problems_with("train 1 down\n Alpha dep\n"), "8: 'dep' needs a time after it; to have times worked out, put the name of the running times "
+                "after the train's direction, e.g. train 2T01 down steam\n");
     CHECK_EQUAL(problems_with("Alpha dep 10:00\n"),
-                "7: don't understand this line; expected it to start with railway, day, station or train\n");
+                "7: don't understand this line; expected it to start with railway, day, station, running or train\n");
     CHECK_EQUAL(problems_with("day Sunday\n"), "7: day is already given on line 2\n");
     // Problems in one train don't hide problems in the next.
     CHECK_EQUAL(problems_with("train 1 down\n Alpha dep 10:00\n Beta arr 10:05\n"
@@ -191,6 +193,134 @@ void test_problems() {
                 "give it a pass time if it doesn't stop there\n");
 }
 
+// A line with running times; trains added after it start on line 8.
+const std::string timed_line =
+    "station 0m Alpha\n"
+    "station 2m Beta Halt stand 1\n"
+    "station 4m Gamma loop stand 2\n"
+    "station 6m Delta\n"
+    "running steam down 7 6 8\n"
+    "running steam up 8 6 7\n"
+    "running railcar down 6 5 7\n";
+
+// The times of each train, one train per line, e.g. "A: Alpha dep 10:00, Beta Halt arr 10:07 dep 10:08".
+std::string times_of(const ParseResult& result) {
+    std::string text;
+    for (const auto& p : result.problems) text += "problem " + std::to_string(p.line) + ": " + p.message + "\n";
+    for (const Train& train : result.timetable.trains) {
+        text += train.code + ":";
+        for (std::size_t i = 0; i < train.calls.size(); ++i) {
+            const Call& call = train.calls[i];
+            text += (i == 0 ? " " : ", ") + result.timetable.stations[call.station].name;
+            if (call.arrive) text += " arr " + format_time(*call.arrive);
+            if (call.depart) text += " dep " + format_time(*call.depart);
+            if (call.pass) text += " pass " + format_time(*call.pass);
+        }
+        text += "\n";
+    }
+    return text;
+}
+
+std::string worked_out(const std::string& trains) { return times_of(parse(timed_line + trains)); }
+
+std::string problems_with_timed(const std::string& trains) {
+    auto result = parse(timed_line + trains);
+    std::string text;
+    for (const auto& p : result.problems) text += std::to_string(p.line) + ": " + p.message + "\n";
+    return text;
+}
+
+void test_worked_out_times() {
+    auto result = parse(timed_line);
+    CHECK(result.problems.empty());
+    CHECK(result.timetable.stations[1].stand == 1);
+    CHECK(result.timetable.stations[2].stand == 2 && result.timetable.stations[2].loop);
+    CHECK(!result.timetable.stations[3].stand);
+
+    CHECK_EQUAL(worked_out("train A down steam\n Alpha dep 10:00\n Delta\n"),
+                "A: Alpha dep 10:00, Beta Halt arr 10:07 dep 10:08, Gamma arr 10:14 dep 10:16, Delta arr 10:24\n");
+    CHECK_EQUAL(worked_out("train B up steam\n Delta dep 10:00\n Alpha arr\n"),
+                "B: Delta dep 10:00, Gamma arr 10:08 dep 10:10, Beta Halt arr 10:16 dep 10:17, Alpha arr 10:24\n");
+    // Names of running times and stations match regardless of case.
+    CHECK_EQUAL(worked_out("train C down Railcar\n alpha dep 12:00\n beta halt pass\n Gamma stand 5\n Delta\n"),
+                "C: Alpha dep 12:00, Beta Halt pass 12:06, Gamma arr 12:11 dep 12:16, Delta arr 12:23\n");
+    // A given time replaces the worked-out one, and later times follow from it.
+    CHECK_EQUAL(worked_out("train D down steam\n Alpha dep 10:00\n Gamma dep 10:20\n Delta arr 10:30\n"),
+                "D: Alpha dep 10:00, Beta Halt arr 10:07 dep 10:08, Gamma arr 10:14 dep 10:20, Delta arr 10:30\n");
+    CHECK_EQUAL(worked_out("train E down steam\n Alpha dep 10:00\n Beta Halt arr 10:09\n Delta\n"),
+                "E: Alpha dep 10:00, Beta Halt arr 10:09 dep 10:10, Gamma arr 10:16 dep 10:18, Delta arr 10:26\n");
+    CHECK_EQUAL(worked_out("train F down steam\n Beta Halt dep 13:00\n Gamma\n"),
+                "F: Beta Halt dep 13:00, Gamma arr 13:06\n");
+    CHECK_EQUAL(worked_out("train G up steam\n Gamma dep 13:00\n Beta Halt pass 13:10\n Alpha\n"),
+                "G: Gamma dep 13:00, Beta Halt pass 13:10, Alpha arr 13:17\n");
+    // A train typed out in full can sit alongside worked-out ones, and can use stand too.
+    CHECK_EQUAL(worked_out("train H down\n Alpha dep 10:00\n Beta Halt arr 10:05 stand 3\n Gamma arr 10:15\n"),
+                "H: Alpha dep 10:00, Beta Halt arr 10:05 dep 10:08, Gamma arr 10:15\n");
+}
+
+void test_worked_out_problems() {
+    CHECK_EQUAL(problems_with_timed("train 1 down diesel\n Alpha dep 10:00\n Delta\n"),
+                "8: there are no running times called diesel; the running times are steam and railcar\n");
+    CHECK_EQUAL(problems_with_timed("train 1 up railcar\n Delta dep 10:00\n Alpha\n"),
+                "8: train 1 is an up train, but there are no up running times for railcar\n");
+    CHECK_EQUAL(problems_with_timed("train 1 down steam\n Alpha dep 10:00\n Beta Halt arr 10:06\n Delta\n"),
+                "10: train 1 would arrive at Beta Halt at 10:06, but steam trains take 7 minutes from Alpha, "
+                "so 10:07 is the earliest\n");
+    CHECK_EQUAL(problems_with_timed("train 1 down railcar\n Alpha dep 10:00\n Beta Halt pass 10:05\n Delta\n"),
+                "10: train 1 would pass Beta Halt at 10:05, but railcar trains take 6 minutes from Alpha, "
+                "so 10:06 is the earliest\n");
+    CHECK_EQUAL(problems_with_timed("train 1 down steam\n Alpha dep 10:00\n Gamma dep 10:12\n Delta\n"),
+                "10: train 1 would depart Gamma at 10:12, before it arrives at Gamma at 10:14\n");
+    CHECK_EQUAL(problems_with_timed("train 1 down steam\n Alpha dep 10:00\n Gamma dep 10:20 stand 3\n Delta\n"),
+                "10: give either a dep time or a stand at Gamma, not both\n");
+    CHECK_EQUAL(problems_with_timed("train 1 down steam\n Alpha dep 10:00\n Delta stand 2\n"),
+                "10: train 1 terminates at Delta, so give it only an arr time there\n");
+    CHECK_EQUAL(problems_with_timed("train 1 down steam\n Alpha\n Delta\n"),
+                "9: train 1 starts at Alpha, so give it only a dep time there\n");
+    CHECK_EQUAL(problems_with_timed("train 1 down steam\n Alpha dep 10:00\n Beta Halt 10:07\n Delta\n"),
+                "10: expected a station name followed by arr, dep or pass times, e.g. Millford arr 10:18 dep 10:20\n");
+    CHECK_EQUAL(problems_with_timed("train 1 down steam\n Alpha dep 23:50\n Delta\n"),
+                "8: train 1 would run past midnight at Gamma\n");
+    CHECK_EQUAL(problems_with_timed("train 1 down steam\n Alpha dep 10:00\n Gamma stand\n Delta\n"),
+                "10: 'stand' needs a number of minutes after it, e.g. stand 5\n");
+
+    CHECK_EQUAL(problems_with("train 1 down\n Alpha dep 10:00\n Beta Halt arr\n"),
+                "9: 'arr' needs a time after it; to have times worked out, put the name of the running times "
+                "after the train's direction, e.g. train 2T01 down steam\n");
+    CHECK_EQUAL(problems_with("train 1 down\n Alpha dep 10:00\n Beta Halt stand 2\n Gamma arr 10:12\n"),
+                "9: train 1 needs an arr time at Beta Halt to work out when it leaves after its stand\n");
+
+    auto problems = [](const std::string& text) {
+        auto result = parse(text);
+        std::string out;
+        for (const auto& p : result.problems) out += std::to_string(p.line) + ": " + p.message + "\n";
+        return out;
+    };
+    const std::string three = "station 0m A\nstation 1m B\nstation 2m C\n";
+    // Reported once against the station, however many trains stop there.
+    CHECK_EQUAL(problems(three + "running steam down 3 3\n"
+                                 "train 2T01 down steam\n A dep 10:00\n C\n"
+                                 "train 2T03 down steam\n A dep 11:00\n C\n"
+                                 "train 2T05 down steam\n A dep 12:00\n B stand 4\n C\n"),
+                "2: B needs a usual stand, e.g. stand 1 at the end of its station line, for trains such as 2T01 "
+                "that stop there without a dep time or stand of their own\n");
+    // Problems with running times aren't repeated for each train that uses them.
+    CHECK_EQUAL(problems(three + "running steam down 3\ntrain 2T01 down steam\n A dep 10:00\n C\n"),
+                "4: steam down has 1 running time, but there are 2 stretches between the 3 stations\n");
+    CHECK_EQUAL(problems(three + "running steam down 3 x\ntrain 2T01 down steam\n A dep 10:00\n C\n"),
+                "4: 'x' is not a running time; give each stretch a whole number of minutes\n");
+    CHECK_EQUAL(problems(three + "running steam down 3 3\nrunning steam down 4 4\n"),
+                "5: steam down running times are already given on line 4\n");
+    CHECK_EQUAL(problems(three + "running steam 3 3\n"),
+                "4: running times are given as: running <name> down or up, then the minutes for each stretch "
+                "in the order the train runs over them, e.g. running steam down 7 6 8 9\n");
+    CHECK_EQUAL(problems("station 0m A stand 1\nstation 1m B\n"),
+                "1: A is at the end of the line, so no train stands there on its way through; remove its stand\n");
+    CHECK_EQUAL(problems(three + "train 2T01 down steam\n A dep 10:00\n C\n"),
+                "4: there are no running times called steam; give them with lines such as: "
+                "running steam down 7 6 8 9\n");
+}
+
 void test_example_file() {
     std::ifstream in(HEADWAY_EXAMPLES_DIR "/sample-day.txt");
     CHECK(in.good());
@@ -198,7 +328,7 @@ void test_example_file() {
     for (const auto& p : result.problems) std::cerr << "sample-day.txt:" << p.line << ": " << p.message << '\n';
     CHECK(result.problems.empty());
     CHECK(result.timetable.stations.size() == 5);
-    CHECK(result.timetable.trains.size() == 8);
+    CHECK(result.timetable.trains.size() == 10);
 }
 
 }  // namespace
@@ -209,6 +339,8 @@ int main() {
     test_render();
     test_no_trains();
     test_problems();
+    test_worked_out_times();
+    test_worked_out_problems();
     test_example_file();
     if (failures > 0) {
         std::cerr << failures << " check(s) failed\n";

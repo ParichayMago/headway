@@ -22,13 +22,23 @@ struct Station {
     std::string name;
     int chains = 0;
     bool loop = false;
+    std::optional<int> stand;  // usual minutes a train stands here
     int line = 0;
 };
 
 enum class Direction { Down, Up };
 
+// Minutes for each stretch of the line, in the order a train in that
+// direction runs over them.
+struct RunningTimes {
+    std::string name;
+    std::vector<int> down;
+    std::vector<int> up;
+    int down_line = 0;
+    int up_line = 0;
+};
+
 struct Call {
-    std::string station_name;
     std::size_t station = 0;  // index into Timetable::stations
     std::optional<Time> arrive;
     std::optional<Time> depart;
@@ -39,7 +49,8 @@ struct Call {
 struct Train {
     std::string code;
     Direction direction = Direction::Down;
-    std::vector<Call> calls;
+    std::string running;      // name of its RunningTimes; empty if typed out in full
+    std::vector<Call> calls;  // every station from start to finish, with all times filled in
     int line = 0;
 };
 
@@ -47,7 +58,8 @@ struct Timetable {
     std::string railway;
     std::string day;
     std::vector<Station> stations;  // in down order
-    std::vector<Train> trains;      // in file order
+    std::vector<RunningTimes> running;
+    std::vector<Train> trains;  // in file order
 };
 
 struct Problem {

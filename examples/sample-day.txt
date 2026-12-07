@@ -4,67 +4,79 @@
 railway Wellsbridge Valley Railway
 day Saturday 3 April 2027
 
-# Stations in order from the up end to the down end of the line.
-#        mileage   name            add "loop" if it has a passing loop
+# Stations in order from the up end to the down end of the line. Add "loop"
+# if a station has a passing loop, and "stand" with the minutes trains
+# usually stand there.
+#        mileage   name
 station  0m 00ch   Wellsbridge
-station  2m 20ch   Ashcombe Halt
-station  4m 40ch   Millford        loop
-station  6m 70ch   Kings Barton    loop
+station  2m 20ch   Ashcombe Halt          stand 1
+station  4m 40ch   Millford        loop   stand 2
+station  6m 70ch   Kings Barton    loop   stand 2
 station  9m 05ch   Highmoor
 
-# Down trains run from Wellsbridge towards Highmoor, up trains the other way.
-# Give every station the train runs through: dep where it starts, arr where
-# it terminates, arr and/or dep where it stops, and pass where it runs through.
+# Minutes for each stretch between stations, in the order a train in that
+# direction runs over them. Down trains run from Wellsbridge towards
+# Highmoor, up trains the other way.
+running  steam    down  7 6 8 9
+running  steam    up    8 8 6 7
+running  railcar  down  6 5 7 8
+running  railcar  up    7 7 5 6
 
-train 2T01 down
+# A train with running times needs only where it starts, with its time, and
+# where it terminates. Everything else is worked out. List a station in
+# between only to change what happens there: a dep time or a longer stand
+# when it waits to cross, or pass if it runs through without stopping.
+
+train 2T01 down steam
   Wellsbridge     dep 10:00
-  Ashcombe Halt   arr 10:08  dep 10:09
-  Millford        arr 10:18  dep 10:20
-  Kings Barton    arr 10:29  dep 10:30
-  Highmoor        arr 10:40
+  Millford        dep 10:18        # waits to cross 2T02
+  Highmoor
 
-train 2T02 up
+train 2T02 up steam
   Highmoor        dep 10:00
-  Kings Barton    arr 10:09  dep 10:10
-  Millford        arr 10:18  dep 10:21
-  Ashcombe Halt   arr 10:30  dep 10:31
-  Wellsbridge     arr 10:39
+  Wellsbridge
 
-train 2T03 down
+train 2T03 down steam
   Wellsbridge     dep 11:00
-  Ashcombe Halt   arr 11:08  dep 11:09
-  Millford        arr 11:18  dep 11:20
-  Kings Barton    arr 11:29  dep 11:30
-  Highmoor        arr 11:40
+  Millford        stand 4          # waits to cross 2T04
+  Highmoor
 
-train 2T04 up
+train 2T04 up steam
   Highmoor        dep 11:00
-  Kings Barton    arr 11:09  dep 11:10
-  Millford        arr 11:18  dep 11:21
-  Ashcombe Halt   arr 11:30  dep 11:31
-  Wellsbridge     arr 11:39
+  Wellsbridge
 
-train 2T05 down
-  Wellsbridge     dep 13:00
-  Ashcombe Halt   arr 13:08  dep 13:09
-  Millford        arr 13:18  dep 13:20
-  Kings Barton    arr 13:29  dep 13:30
-  Highmoor        arr 13:40
+train 1T05 down railcar
+  Wellsbridge     dep 12:00
+  Ashcombe Halt   pass
+  Highmoor
+
+train 1T06 up railcar
+  Highmoor        dep 12:45
+  Wellsbridge
 
 # A short working that turns back at Millford.
-train 2T06 up
-  Highmoor        dep 13:00
-  Kings Barton    arr 13:09  dep 13:10
-  Millford        arr 13:18
+train 2T07 down steam
+  Wellsbridge     dep 13:30
+  Millford
 
-train 2T07 down
-  Millford        dep 13:45
-  Kings Barton    arr 13:54  dep 13:56
-  Highmoor        arr 14:06
+train 2T08 up steam
+  Millford        dep 14:00
+  Wellsbridge
 
-train 2T08 up
-  Highmoor        dep 13:45
-  Kings Barton    arr 13:54  dep 13:56
-  Millford        arr 14:04  dep 14:05
-  Ashcombe Halt   pass 14:13
-  Wellsbridge     arr 14:21
+# Specials can be typed out in full instead: leave off the running times
+# and give every station a time, using dep where the train starts, arr where
+# it terminates, arr and dep where it calls, and pass where it runs through.
+
+train 1Z90 down
+  Wellsbridge     dep 14:30
+  Ashcombe Halt   pass 14:38
+  Millford        arr 14:46  dep 14:48
+  Kings Barton    pass 14:57
+  Highmoor        arr 15:08
+
+train 1Z91 up
+  Highmoor        dep 15:30
+  Kings Barton    pass 15:39
+  Millford        arr 15:48  dep 15:50
+  Ashcombe Halt   pass 15:57
+  Wellsbridge     arr 16:06
