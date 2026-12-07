@@ -36,6 +36,27 @@ Use `-` instead of a file name to read from standard input. If the file has
 mistakes, `headway` lists each one with its line number and prints no
 timetable.
 
+### Printing as a PDF
+
+```sh
+build/headway --pdf red.pdf red.txt
+```
+
+This writes the working timetable to `red.pdf` on landscape A4 pages,
+ready to print and pin up. It is laid out as a ruled table, with alternate
+stations shaded so a train's times are easy to follow across the page.
+
+If a direction has more trains than fit across a page, its table is split
+into parts, each repeating the station names. The trains are shared out
+evenly between the parts, and each part after the first is marked
+"(continued)". Parts follow one another down the page while there is room,
+so an ordinary day usually fits on one sheet, with the down trains above the
+up. Every page carries the railway's name, the day and a page number.
+
+The PDF uses the Helvetica font built into every PDF reader. That font
+covers English and Western European letters, such as é; any other
+characters in station names, labels or headings print as `?`.
+
 ## The timetable file
 
 See [examples/sample-day.txt](examples/sample-day.txt) for a complete

@@ -1,7 +1,13 @@
+#include "pdf.hpp"
+#include "print.hpp"
 #include "render.hpp"
 #include "timetable.hpp"
 
+#include <cctype>
+#include <cmath>
+#include <cstdio>
 #include <fstream>
+#include <map>
 #include <functional>
 #include <iostream>
 #include <sstream>
@@ -365,6 +371,172 @@ void test_render_running_and_labels() {
                 "label ECS\n");
 }
 
+// Checks the parts of a PDF file that readers rely on to find things: the
+// cross-reference table, the page count and the stream lengths.
+void check_pdf_structure(const std::string& file, std::size_t pages, int line) {
+    check(file.rfind("%PDF-1.4\n", 0) == 0, "starts with a PDF header", line);
+    check(file.size() > 6 && file.compare(file.size() - 6, 6, "%%EOF\n") == 0, "ends with %%EOF", line);
+    const auto startxref = file.rfind("startxref\n");
+    check(startxref != std::string::npos, "has startxref", line);
+    if (startxref == std::string::npos) return;
+    const std::size_t xref = std::stoul(file.substr(startxref + 10));
+    check(file.compare(xref, 7, "xref\n0 ") == 0, "startxref points at the xref table", line);
+    const std::size_t count = std::stoul(file.substr(xref + 7));
+    const std::size_t entries = file.find('\n', xref + 5) + 1;
+    for (std::size_t i = 1; i < count; ++i) {
+        const std::string entry = file.substr(entries + 20 * i, 20);
+        const std::size_t offset = std::stoul(entry.substr(0, 10));
+        const std::string header = std::to_string(i) + " 0 obj\n";
+        check(entry.compare(10, 10, " 00000 n \n") == 0 && file.compare(offset, header.size(), header) == 0,
+              "xref entry " + std::to_string(i) + " points at its object", line);
+    }
+    check(file.find("/Count " + std::to_string(pages) + " ") != std::string::npos, "page count", line);
+    std::size_t streams = 0;
+    for (std::size_t at = file.find("/Length "); at != std::string::npos; at = file.find("/Length ", at + 1)) {
+        const std::size_t length = std::stoul(file.substr(at + 8));
+        const std::size_t start = file.find("stream\n", at) + 7;
+        check(file.compare(start + length, 10, "\nendstream") == 0, "stream length", line);
+        ++streams;
+    }
+    check(streams == pages, "one content stream per page", line);
+}
+
+#define CHECK_PDF_STRUCTURE(file, pages) check_pdf_structure((file), (pages), __LINE__)
+
+void check_on_page(const pdf::Document& doc, int line) {
+    for (const pdf::Page& page : doc.pages) {
+        for (const pdf::Text& t : page.texts) {
+            const double right = t.x + pdf::text_width(t.font, t.size, t.text);
+            check(t.x >= 36 - 0.01 && right <= doc.width - 36 + 0.01 && t.y - t.size >= 36 - 0.01 &&
+                      t.y <= doc.height - 36 + 0.01,
+                  "'" + t.text + "' is inside the margins", line);
+        }
+        for (const pdf::Line& l : page.lines) {
+            check(std::min(l.x1, l.x2) >= 36 - 0.01 && std::max(l.x1, l.x2) <= doc.width - 36 + 0.01 &&
+                      std::min(l.y1, l.y2) >= 36 - 0.01 && std::max(l.y1, l.y2) <= doc.height - 36 + 0.01,
+                  "rule is inside the margins", line);
+        }
+    }
+}
+
+#define CHECK_ON_PAGE(doc) check_on_page((doc), __LINE__)
+
+// How many times each text appears in the document.
+std::map<std::string, int> text_counts(const pdf::Document& doc) {
+    std::map<std::string, int> counts;
+    for (const pdf::Page& page : doc.pages) {
+        for (const pdf::Text& t : page.texts) ++counts[t.text];
+    }
+    return counts;
+}
+
+void test_pdf_writer() {
+    CHECK(std::fabs(pdf::text_width(pdf::Font::Regular, 10, "00:00") - 25.02) < 1e-9);
+    CHECK(std::fabs(pdf::text_width(pdf::Font::Bold, 10, "Wi") - 12.22) < 1e-9);
+    CHECK(pdf::text_width(pdf::Font::Regular, 10, "Caf\xc3\xa9") == pdf::text_width(pdf::Font::Regular, 10, "Cafe") -
+                                                                      5.56 + 5.56);
+
+    pdf::Document doc;
+    doc.width = 595.28;
+    doc.height = 841.89;
+    doc.title = "Test";
+    doc.pages.emplace_back();
+    doc.pages[0].texts.push_back({100, 100, pdf::Font::Bold, 12, "Hall (Road) \\ Caf\xc3\xa9 \xe2\x80\x93 \xc5\xb5"});
+    doc.pages[0].lines.push_back({10, 20, 30, 20, 0.5, 0});
+    doc.pages[0].rects.push_back({10, 20, 30, 40, 0.9});
+    doc.pages.emplace_back();
+    const std::string file = pdf::write(doc);
+    CHECK_PDF_STRUCTURE(file, 2);
+    CHECK(file.find("BT /F2 12 Tf 100 741.89 Td (Hall \\(Road\\) \\\\ Caf\xe9 \x96 ?) Tj ET") != std::string::npos);
+    CHECK(file.find("0 G 0.5 w 10 821.89 m 30 821.89 l S") != std::string::npos);
+    CHECK(file.find("0.9 g 10 781.89 30 40 re f") != std::string::npos);
+    CHECK(file.find("/MediaBox [0 0 595.28 841.89]") != std::string::npos);
+}
+
+void test_print_sample() {
+    std::ifstream in(HEADWAY_EXAMPLES_DIR "/sample-day.txt");
+    auto result = parse_timetable(in);
+    CHECK(result.problems.empty());
+    const pdf::Document doc = print_working_timetable(result.timetable);
+    CHECK(doc.pages.size() == 1);
+    CHECK(std::fabs(doc.width - 841.89) < 0.01 && std::fabs(doc.height - 595.28) < 0.01);
+    CHECK_ON_PAGE(doc);
+    CHECK_PDF_STRUCTURE(pdf::write(doc), 1);
+    auto counts = text_counts(doc);
+    for (const Train& train : result.timetable.trains) CHECK(counts[train.code] == 1);
+    for (const Station& station : result.timetable.stations) CHECK(counts[station.name] == 2);
+    CHECK(counts["Down trains"] == 1 && counts["Up trains"] == 1);
+    CHECK(counts["Page 1 of 1"] == 1);
+    CHECK(counts["ECS"] == 1 && counts["Dining"] == 2 && counts["railcar"] == 2);
+}
+
+// A gala day with more trains than fit across a page.
+std::string gala_day(int trains_each_way) {
+    std::string text = timed_line + "running railcar up 6 5 7\nrailway Gala Railway\nday Gala day\n";
+    for (int i = 0; i < trains_each_way; ++i) {
+        const Time start = 8 * 60 + 20 * i;
+        text += "train D" + std::to_string(i) + " down steam" + (i % 4 == 0 ? " label ECS" : "") + "\n Alpha dep " +
+                format_time(start) + "\n Delta\n";
+        text += "train U" + std::to_string(i) + " up railcar\n Delta dep " + format_time(start) + "\n Alpha\n";
+    }
+    return text;
+}
+
+void test_print_carries_over() {
+    auto result = parse(gala_day(40));
+    CHECK(result.problems.empty());
+    const pdf::Document doc = print_working_timetable(result.timetable);
+    CHECK_ON_PAGE(doc);
+    CHECK_PDF_STRUCTURE(pdf::write(doc), doc.pages.size());
+    auto counts = text_counts(doc);
+    for (const Train& train : result.timetable.trains) CHECK(counts[train.code] == 1);
+
+    // Each part of a table repeats the station names and the column headings.
+    const int parts = counts["Down trains"] + counts["Up trains"];
+    CHECK(counts["Down trains"] >= 3 && counts["Down trains"] == counts["Up trains"]);
+    for (const Station& station : result.timetable.stations) CHECK(counts[station.name] == parts);
+    CHECK(counts["Mileage"] == parts && counts["Station"] == parts);
+    CHECK(counts["   Alpha to Delta  (continued)"] == counts["Down trains"] - 1);
+    CHECK(counts["   Alpha to Delta"] == 1);
+
+    // Every page has the headings and its page number, and the trains are
+    // shared out evenly between the parts.
+    CHECK(doc.pages.size() >= 2);
+    for (std::size_t p = 0; p < doc.pages.size(); ++p) {
+        const std::string number = "Page " + std::to_string(p + 1) + " of " + std::to_string(doc.pages.size());
+        CHECK(counts[number] == 1);
+    }
+    CHECK(counts["Gala Railway"] == static_cast<int>(doc.pages.size()));
+    std::vector<int> per_part;
+    for (const pdf::Page& page : doc.pages) {
+        for (const pdf::Text& t : page.texts) {
+            if (t.text == "Down trains") per_part.push_back(0);
+            if (!per_part.empty() && t.text.size() > 1 && t.text[0] == 'D' && std::isdigit(t.text[1])) ++per_part.back();
+        }
+    }
+    CHECK(per_part.size() == static_cast<std::size_t>(counts["Down trains"]));
+    for (int n : per_part) CHECK(n == 40 / static_cast<int>(per_part.size()) || n == 40 / static_cast<int>(per_part.size()) + 1);
+}
+
+void test_print_long_line() {
+    // More stations than fit down a page: the rows split between stations.
+    std::string text;
+    for (int s = 0; s < 40; ++s) text += "station " + std::to_string(s) + "m Station " + std::to_string(s) + "\n";
+    text += "train 1 down\n";
+    for (int s = 0; s < 40; ++s) {
+        text += " Station " + std::to_string(s) + (s == 0 ? " dep " : s == 39 ? " arr " : " pass ") +
+                format_time(10 * 60 + s) + "\n";
+    }
+    auto result = parse(text);
+    CHECK(result.problems.empty());
+    const pdf::Document doc = print_working_timetable(result.timetable);
+    CHECK_ON_PAGE(doc);
+    CHECK(doc.pages.size() >= 2);
+    auto counts = text_counts(doc);
+    for (int s = 0; s < 40; ++s) CHECK(counts["Station " + std::to_string(s)] == 1);
+    CHECK(counts["1"] == counts["Down trains"] && counts["Down trains"] >= 2);
+}
+
 void test_example_file() {
     std::ifstream in(HEADWAY_EXAMPLES_DIR "/sample-day.txt");
     CHECK(in.good());
@@ -387,6 +559,10 @@ int main() {
     test_worked_out_problems();
     test_render_running_and_labels();
     test_example_file();
+    test_pdf_writer();
+    test_print_sample();
+    test_print_carries_over();
+    test_print_long_line();
     if (failures > 0) {
         std::cerr << failures << " check(s) failed\n";
         return 1;

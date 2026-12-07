@@ -1,0 +1,350 @@
+#include "print.hpp"
+
+#include "table.hpp"
+
+#include <algorithm>
+
+namespace headway {
+
+namespace {
+
+using pdf::Font;
+
+constexpr double page_width = 841.89;  // A4 landscape, in points
+constexpr double page_height = 595.28;
+constexpr double margin = 36;
+
+constexpr double title_size = 14;
+constexpr double subtitle_size = 10;
+constexpr double heading_size = 11;
+constexpr double body_size = 11;
+constexpr double small_size = 8.5;
+
+constexpr double row_height = 15;
+constexpr double small_row_height = 11;
+constexpr double cell_padding = 5;
+constexpr double block_heading_height = 20;
+constexpr double block_gap = 18;
+constexpr double footer_height = 14;
+
+constexpr double heavy_rule = 0.8;
+constexpr double light_rule = 0.3;
+constexpr double light_rule_gray = 0.55;
+constexpr double shading_gray = 0.92;
+
+const std::string mileage_heading = "Mileage";
+const std::string station_heading = "Station";
+const std::string loop_suffix = " (loop)";
+
+// Baseline for text in a row of the given height starting at top.
+double baseline(double top, double height, double size) { return top + (height + size * 0.72) / 2; }
+
+// A part of one direction's table: some of its trains and some of its stations.
+struct Block {
+    const DirectionTable* table = nullptr;
+    std::size_t first_column = 0;
+    std::size_t end_column = 0;
+    std::size_t first_row = 0;
+    std::size_t end_row = 0;
+    bool continued = false;
+};
+
+class Printer {
+public:
+    explicit Printer(const Timetable& tt) : tt_(tt) {}
+
+    pdf::Document run() {
+        doc_.width = page_width;
+        doc_.height = page_height;
+        doc_.title = tt_.railway.empty() ? timetable_subtitle(tt_) : tt_.railway + " - " + timetable_subtitle(tt_);
+
+        tables_.push_back(build_direction_table(tt_, Direction::Down));
+        tables_.push_back(build_direction_table(tt_, Direction::Up));
+        measure_stub();
+
+        std::vector<Block> blocks;
+        for (const DirectionTable& table : tables_) split(table, blocks);
+
+        double y = 0;
+        for (const Block& block : blocks) {
+            const double height = block_height(block);
+            if (doc_.pages.empty() || (y + height > content_bottom() && y > content_top())) {
+                start_page();
+                y = content_top();
+            }
+            draw_block(block, y);
+            y += height + block_gap;
+        }
+        add_footers();
+        return std::move(doc_);
+    }
+
+private:
+    const Timetable& tt_;
+    pdf::Document doc_;
+    std::vector<DirectionTable> tables_;
+    double mileage_width_ = 0;
+    double station_width_ = 0;
+    double kind_width_ = 0;
+
+    pdf::Page& page() { return doc_.pages.back(); }
+
+    void text(double x, double y, Font font, double size, const std::string& s) {
+        if (!s.empty()) page().texts.push_back({x, y, font, size, s});
+    }
+    void text_right(double right, double y, Font font, double size, const std::string& s) {
+        text(right - pdf::text_width(font, size, s), y, font, size, s);
+    }
+    void text_centred(double left, double width, double y, Font font, double size, const std::string& s) {
+        text(left + (width - pdf::text_width(font, size, s)) / 2, y, font, size, s);
+    }
+    void line(double x1, double y1, double x2, double y2, double width, double gray = 0) {
+        page().lines.push_back({x1, y1, x2, y2, width, gray});
+    }
+
+    double header_height() const { return (tt_.railway.empty() ? 0 : 18) + 22; }
+    double content_top() const { return margin + header_height(); }
+    double content_bottom() const { return page_height - margin - footer_height; }
+    double stub_width() const { return mileage_width_ + station_width_ + kind_width_; }
+
+    double station_name_width(const Station& station) const {
+        return pdf::text_width(Font::Bold, body_size, station.name) +
+               (station.loop ? pdf::text_width(Font::Regular, small_size, loop_suffix) : 0);
+    }
+
+    void measure_stub() {
+        mileage_width_ = pdf::text_width(Font::Regular, small_size, mileage_heading);
+        station_width_ = pdf::text_width(Font::Regular, small_size, station_heading);
+        for (const Station& station : tt_.stations) {
+            mileage_width_ =
+                std::max(mileage_width_, pdf::text_width(Font::Regular, small_size, format_mileage(station.chains)));
+            station_width_ = std::max(station_width_, station_name_width(station));
+        }
+        kind_width_ = pdf::text_width(Font::Regular, small_size, "pass");
+        mileage_width_ += 2 * cell_padding;
+        station_width_ += 2 * cell_padding + 4;
+        kind_width_ += 2 * cell_padding;
+    }
+
+    static double column_width(const TableColumn& column) {
+        double width = pdf::text_width(Font::Regular, body_size, "00:00");
+        width = std::max(width, pdf::text_width(Font::Bold, body_size, column.code));
+        width = std::max(width, pdf::text_width(Font::Regular, small_size, column.running));
+        width = std::max(width, pdf::text_width(Font::Bold, small_size, column.label));
+        return width + 2 * cell_padding;
+    }
+
+    static bool any_running(const Block& b) {
+        for (std::size_t c = b.first_column; c < b.end_column; ++c) {
+            if (!b.table->columns[c].running.empty()) return true;
+        }
+        return false;
+    }
+    static bool any_label(const Block& b) {
+        for (std::size_t c = b.first_column; c < b.end_column; ++c) {
+            if (!b.table->columns[c].label.empty()) return true;
+        }
+        return false;
+    }
+
+    static double table_header_height(const Block& b) {
+        return row_height + (any_running(b) ? small_row_height : 0) + (any_label(b) ? small_row_height : 0);
+    }
+
+    static double block_height(const Block& b) {
+        if (b.table->columns.empty()) return block_heading_height + row_height;
+        return block_heading_height + table_header_height(b) + row_height * static_cast<double>(b.end_row - b.first_row);
+    }
+
+    // Splits a direction's trains into as few parts as fit across the page,
+    // sharing them out evenly, and its stations into as few parts as fit
+    // down an empty page.
+    void split(const DirectionTable& table, std::vector<Block>& blocks) const {
+        const std::size_t n = table.columns.size();
+        if (n == 0) {
+            blocks.push_back({&table, 0, 0, 0, 0, false});
+            return;
+        }
+        std::vector<double> widths;
+        for (const TableColumn& column : table.columns) widths.push_back(column_width(column));
+        const double available = page_width - 2 * margin - stub_width();
+
+        auto greedy = [&]() {
+            std::vector<std::size_t> starts{0};
+            double used = 0;
+            for (std::size_t c = 0; c < n; ++c) {
+                if (used + widths[c] > available && c > starts.back()) {
+                    starts.push_back(c);
+                    used = 0;
+                }
+                used += widths[c];
+            }
+            return starts;
+        };
+        std::vector<std::size_t> starts = greedy();
+        const std::size_t parts = starts.size();
+        std::vector<std::size_t> even;
+        bool fits = true;
+        for (std::size_t p = 0; p < parts; ++p) {
+            even.push_back(p * n / parts);
+            const std::size_t end = (p + 1) * n / parts;
+            double used = 0;
+            for (std::size_t c = p * n / parts; c < end; ++c) used += widths[c];
+            if (used > available && end - p * n / parts > 1) fits = false;
+        }
+        if (fits) starts = even;
+
+        // Rows are split only between stations, and only if the table won't fit down an empty page.
+        std::vector<std::pair<std::size_t, std::size_t>> row_parts;
+        for (std::size_t p = 0; p < starts.size(); ++p) {
+            const std::size_t first_column = starts[p];
+            const std::size_t end_column = p + 1 < starts.size() ? starts[p + 1] : n;
+            Block probe{&table, first_column, end_column, 0, 0, p > 0};
+            const double room = content_bottom() - content_top() - block_heading_height - table_header_height(probe);
+            const auto max_rows = std::max<std::size_t>(1, static_cast<std::size_t>(room / row_height));
+            std::size_t first_row = 0;
+            bool continued = p > 0;
+            while (first_row < table.rows.size()) {
+                std::size_t end_row = first_row;
+                std::size_t last_station_end = first_row;
+                while (end_row < table.rows.size() && end_row - first_row < max_rows) {
+                    ++end_row;
+                    if (end_row == table.rows.size() || starts_station(table, end_row)) last_station_end = end_row;
+                }
+                if (end_row < table.rows.size() && last_station_end > first_row) end_row = last_station_end;
+                blocks.push_back({&table, first_column, end_column, first_row, end_row, continued});
+                first_row = end_row;
+                continued = true;
+            }
+        }
+    }
+
+    void start_page() {
+        doc_.pages.emplace_back();
+        double y = margin;
+        if (!tt_.railway.empty()) {
+            text(margin, y + title_size, Font::Bold, title_size, tt_.railway);
+            y += 18;
+        }
+        text(margin, y + subtitle_size + 2, Font::Regular, subtitle_size, timetable_subtitle(tt_));
+        line(margin, y + 18, page_width - margin, y + 18, heavy_rule);
+    }
+
+    void add_footers() {
+        const std::size_t count = doc_.pages.size();
+        for (std::size_t p = 0; p < count; ++p) {
+            const std::string label = "Page " + std::to_string(p + 1) + " of " + std::to_string(count);
+            const double width = pdf::text_width(Font::Regular, small_size, label);
+            doc_.pages[p].texts.push_back(
+                {page_width - margin - width, page_height - margin, Font::Regular, small_size, label});
+        }
+    }
+
+    void draw_block(const Block& b, double top) {
+        const DirectionTable& table = *b.table;
+        const double x0 = margin;
+
+        // Heading, e.g. "Down trains  Wellsbridge to Highmoor (continued)".
+        const double heading_y = top + heading_size + 2;
+        const std::string heading = direction_heading(table.direction);
+        text(x0, heading_y, Font::Bold, heading_size, heading);
+        std::string route = "   " + table.from + " to " + table.to + (b.continued ? "  (continued)" : "");
+        text(x0 + pdf::text_width(Font::Bold, heading_size, heading), heading_y, Font::Regular, heading_size, route);
+
+        const double table_top = top + block_heading_height;
+        if (table.columns.empty()) {
+            text(x0, baseline(table_top, row_height, body_size), Font::Regular, body_size,
+                 no_trains_text(table.direction));
+            return;
+        }
+
+        const double mileage_x = x0;
+        const double station_x = mileage_x + mileage_width_;
+        const double kind_x = station_x + station_width_;
+        std::vector<double> column_x;
+        std::vector<double> column_w;
+        double x = kind_x + kind_width_;
+        for (std::size_t c = b.first_column; c < b.end_column; ++c) {
+            column_x.push_back(x);
+            column_w.push_back(column_width(table.columns[c]));
+            x += column_w.back();
+        }
+        const double x1 = x;
+        const double header_bottom = table_top + table_header_height(b);
+        const double table_bottom = header_bottom + row_height * static_cast<double>(b.end_row - b.first_row);
+
+        // Shade alternate stations, counting from the start of the line so the
+        // shading matches between parts of the same table.
+        double y = header_bottom;
+        for (std::size_t r = b.first_row; r < b.end_row;) {
+            std::size_t end = r + 1;
+            while (end < b.end_row && !starts_station(table, end)) ++end;
+            const double height = row_height * static_cast<double>(end - r);
+            if (table.rows[r].station % 2 == 1) page().rects.push_back({x0, y, x1 - x0, height, shading_gray});
+            if (r > b.first_row) line(x0, y, x1, y, light_rule, light_rule_gray);
+            y += height;
+            r = end;
+        }
+
+        // Header.
+        const double code_y = baseline(table_top, row_height, body_size);
+        text_right(station_x - cell_padding, code_y, Font::Regular, small_size, mileage_heading);
+        text(station_x + cell_padding, code_y, Font::Regular, small_size, station_heading);
+        double sub_top = table_top + row_height;
+        const bool running = any_running(b);
+        const bool label = any_label(b);
+        for (std::size_t i = 0; i < column_x.size(); ++i) {
+            const TableColumn& column = table.columns[b.first_column + i];
+            text_centred(column_x[i], column_w[i], code_y, Font::Bold, body_size, column.code);
+            double t = sub_top;
+            if (running) {
+                text_centred(column_x[i], column_w[i], baseline(t, small_row_height, small_size) - 1, Font::Regular,
+                             small_size, column.running);
+                t += small_row_height;
+            }
+            if (label) {
+                text_centred(column_x[i], column_w[i], baseline(t, small_row_height, small_size) - 1, Font::Bold,
+                             small_size, column.label);
+            }
+        }
+
+        // Rows.
+        y = header_bottom;
+        for (std::size_t r = b.first_row; r < b.end_row; ++r, y += row_height) {
+            const TableRow& row = table.rows[r];
+            const Station& station = tt_.stations[row.station];
+            const double body_y = baseline(y, row_height, body_size);
+            if (r == b.first_row || starts_station(table, r)) {
+                text_right(station_x - cell_padding, body_y, Font::Regular, small_size, format_mileage(station.chains));
+                text(station_x + cell_padding, body_y, Font::Bold, body_size, station.name);
+                if (station.loop) {
+                    text(station_x + cell_padding + pdf::text_width(Font::Bold, body_size, station.name), body_y,
+                         Font::Regular, small_size, loop_suffix);
+                }
+            }
+            text(kind_x + cell_padding, body_y, Font::Regular, small_size, row.kind);
+            for (std::size_t i = 0; i < column_x.size(); ++i) {
+                text_centred(column_x[i], column_w[i], body_y, Font::Regular, body_size,
+                             row.cells[b.first_column + i]);
+            }
+        }
+
+        // Rules: a box round the table, a heavy rule under the header and
+        // after the station columns, and light rules between trains.
+        line(x0, table_top, x1, table_top, heavy_rule);
+        line(x0, header_bottom, x1, header_bottom, heavy_rule);
+        line(x0, table_bottom, x1, table_bottom, heavy_rule);
+        line(x0, table_top, x0, table_bottom, heavy_rule);
+        line(x1, table_top, x1, table_bottom, heavy_rule);
+        line(kind_x + kind_width_, table_top, kind_x + kind_width_, table_bottom, heavy_rule);
+        for (std::size_t i = 1; i < column_x.size(); ++i) {
+            line(column_x[i], table_top, column_x[i], table_bottom, light_rule, light_rule_gray);
+        }
+    }
+};
+
+}  // namespace
+
+pdf::Document print_working_timetable(const Timetable& timetable) { return Printer(timetable).run(); }
+
+}  // namespace headway

@@ -26,7 +26,10 @@ endif()
 
 add_library(headway_core STATIC
   src/timetable.cpp
-  src/render.cpp)
+  src/table.cpp
+  src/render.cpp
+  src/pdf.cpp
+  src/print.cpp)
 target_include_directories(headway_core PUBLIC src)
 target_link_libraries(headway_core PRIVATE headway_warnings)
 
@@ -42,3 +45,5 @@ target_compile_definitions(headway_tests PRIVATE
 
 add_test(NAME unit COMMAND headway_tests)
 add_test(NAME sample_day COMMAND headway ${CMAKE_CURRENT_SOURCE_DIR}/examples/sample-day.txt)
+add_test(NAME sample_day_pdf
+  COMMAND headway --pdf ${CMAKE_CURRENT_BINARY_DIR}/sample-day.pdf ${CMAKE_CURRENT_SOURCE_DIR}/examples/sample-day.txt)

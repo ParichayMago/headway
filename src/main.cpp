@@ -1,3 +1,5 @@
+#include "pdf.hpp"
+#include "print.hpp"
 #include "render.hpp"
 #include "timetable.hpp"
 
@@ -8,25 +10,44 @@
 namespace {
 
 const char* const usage =
-    "usage: headway FILE\n"
+    "usage: headway [--pdf OUTPUT.pdf] FILE\n"
     "\n"
     "Reads a description of the line and one day's trains from FILE (or from\n"
     "standard input if FILE is -) and prints the working timetable for that day,\n"
-    "down trains first and then up. See README.md for the file format.\n";
+    "down trains first and then up. See README.md for the file format.\n"
+    "\n"
+    "  --pdf OUTPUT.pdf  write the working timetable to OUTPUT.pdf on landscape A4\n"
+    "                    pages instead of printing it\n";
 
 }  // namespace
 
 int main(int argc, char** argv) {
-    if (argc == 2 && (std::string(argv[1]) == "-h" || std::string(argv[1]) == "--help")) {
-        std::cout << usage;
-        return 0;
+    std::string path;
+    std::string pdf_path;
+    for (int i = 1; i < argc; ++i) {
+        const std::string arg = argv[i];
+        if (arg == "-h" || arg == "--help") {
+            std::cout << usage;
+            return 0;
+        }
+        if (arg == "--pdf") {
+            if (i + 1 == argc || !pdf_path.empty()) {
+                std::cerr << usage;
+                return 2;
+            }
+            pdf_path = argv[++i];
+        } else if (path.empty() && (arg == "-" || arg.rfind("-", 0) != 0)) {
+            path = arg;
+        } else {
+            std::cerr << usage;
+            return 2;
+        }
     }
-    if (argc != 2) {
+    if (path.empty()) {
         std::cerr << usage;
         return 2;
     }
 
-    const std::string path = argv[1];
     std::ifstream file;
     if (path != "-") {
         file.open(path);
@@ -50,6 +71,20 @@ int main(int argc, char** argv) {
         return 1;
     }
 
-    std::cout << headway::render_working_timetable(result.timetable);
+    if (pdf_path.empty()) {
+        std::cout << headway::render_working_timetable(result.timetable);
+        return 0;
+    }
+
+    const headway::pdf::Document document = headway::print_working_timetable(result.timetable);
+    std::ofstream out(pdf_path, std::ios::binary);
+    out << headway::pdf::write(document);
+    out.close();
+    if (!out) {
+        std::cerr << "headway: can't write " << pdf_path << '\n';
+        return 2;
+    }
+    const auto pages = document.pages.size();
+    std::cout << "Wrote " << pdf_path << " (" << pages << (pages == 1 ? " page" : " pages") << ")\n";
     return 0;
 }
