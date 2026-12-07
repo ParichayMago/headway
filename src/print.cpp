@@ -124,23 +124,32 @@ private:
         }
         kind_width_ = std::max(pdf::text_width(Font::Regular, small_size, "arr"),
                                pdf::text_width(Font::Regular, small_size, "dep"));
+        for (const DirectionTable& table : tables_) {
+            for (const TableRow& row : table.rows) {
+                kind_width_ = std::max(kind_width_, pdf::text_width(Font::Regular, small_size, row.kind));
+            }
+        }
         mileage_width_ += 2 * cell_padding;
         station_width_ += 2 * cell_padding + 4;
         kind_width_ += 2 * cell_padding;
     }
 
-    static double column_width(const TableColumn& column) {
+    static double column_width(const DirectionTable& table, std::size_t c) {
+        const TableColumn& column = table.columns[c];
         double width = pdf::text_width(Font::Regular, body_size, "00:00");
         width = std::max(width, pdf::text_width(Font::Bold, body_size, column.code));
         width = std::max(width, pdf::text_width(Font::Regular, small_size, column.running));
         width = std::max(width, widest_word(column.label, measure_label));
+        for (const TableRow& row : table.rows) {
+            width = std::max(width, pdf::text_width(Font::Regular, body_size, row.cells[c]));
+        }
         return width + 2 * cell_padding;
     }
 
     static double measure_label(const std::string& text) { return pdf::text_width(Font::Bold, small_size, text); }
 
-    static std::vector<std::string> label_lines(const TableColumn& column) {
-        return wrap_words(column.label, column_width(column) - 2 * cell_padding, measure_label);
+    static std::vector<std::string> label_lines(const DirectionTable& table, std::size_t c) {
+        return wrap_words(table.columns[c].label, column_width(table, c) - 2 * cell_padding, measure_label);
     }
 
     static bool any_running(const Block& b) {
@@ -150,7 +159,9 @@ private:
     // The most lines any train's label in the block wraps onto.
     static std::size_t label_line_count(const Block& b) {
         std::size_t lines = 0;
-        for (const TableColumn& column : b.table->columns) lines = std::max(lines, label_lines(column).size());
+        for (std::size_t c = 0; c < b.table->columns.size(); ++c) {
+            lines = std::max(lines, label_lines(*b.table, c).size());
+        }
         return lines;
     }
 
@@ -175,7 +186,7 @@ private:
             return;
         }
         std::vector<double> widths;
-        for (const TableColumn& column : table.columns) widths.push_back(column_width(column));
+        for (std::size_t c = 0; c < n; ++c) widths.push_back(column_width(table, c));
         const double available = page_width - 2 * margin - stub_width();
 
         auto greedy = [&]() {
@@ -274,7 +285,7 @@ private:
         double x = kind_x + kind_width_;
         for (std::size_t c = 0; c < table.columns.size(); ++c) {
             column_x.push_back(x);
-            column_w.push_back(column_width(table.columns[c]));
+            column_w.push_back(column_width(table, c));
             x += column_w.back();
         }
         const double x1 = x;
@@ -309,7 +320,7 @@ private:
                              small_size, column.running);
                 t += small_row_height;
             }
-            for (const std::string& line : label_lines(column)) {
+            for (const std::string& line : label_lines(table, i)) {
                 text_centred(column_x[i], column_w[i], baseline(t, label_line_height, small_size), Font::Bold,
                              small_size, line);
                 t += label_line_height;

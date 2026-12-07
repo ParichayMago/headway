@@ -36,6 +36,9 @@ struct Clash {
 // down the line.
 std::vector<Clash> find_clashes(const Timetable& timetable);
 
+// The number of sections the line is divided into.
+std::size_t count_sections(const Timetable& timetable);
+
 // e.g. "2T01 and 2T02 are both between Millford and Kings Barton from 10:20 to 10:24"
 std::string describe_clash(const Timetable& timetable, const Clash& clash);
 

@@ -36,6 +36,35 @@ Use `-` instead of a file name to read from standard input. If the file has
 mistakes, `headway` lists each one with its line number and prints no
 timetable.
 
+Otherwise, after printing the timetable, `headway` checks that the day can be
+worked: that trains have time to turn round, that no station has more trains
+standing than it has platforms, and that no two trains are on the single line
+between passing places at once. It lists anything wrong it finds, as
+described below, then ends with a line for each check saying what it looked
+at and what it found:
+
+```
+Turnrounds: checked 8 trains formed by another, and none leaves too soon
+Platforms: checked 5 stations, and none ever has more trains standing than platforms
+Single line: checked 3 sections, where trains cross 2 times, and found no clashes
+```
+
+### Where trains cross
+
+Under the times at each station where a train crosses another, the working
+timetable has a `crosses` row giving the number of the train it crosses
+there, in the terminal and in the PDF. A train that crosses more than one
+there has a row for each, in the order they get there. Two trains cross at a
+station when one is going down and the other up, both run through it rather
+than starting or terminating there, and both are there in the same minute,
+whether standing or passing:
+
+```
+4m 40ch  Millford (loop)      arr      10:14  11:14    12:11  13:44   14:46
+                              dep      10:20  11:20    12:13          14:48
+                              crosses   2T02   2T04
+```
+
 ### Checking for clashes on the single line
 
 Trains can pass each other only at stations with a `loop` and at the two
@@ -51,7 +80,7 @@ out of it:
 ```
 red.txt: 2T02 and 2T01 are both between Millford and Kings Barton from 10:16 to 10:18
 red.txt: 2T03 enters the section between Millford and Kings Barton at 11:18, the same minute 2T04 leaves it, but the token takes 2 minutes to hand over
-2 clashes found on the single line
+Single line: checked 3 sections, where trains cross 1 time, and found 2 clashes
 ```
 
 The train that is in the section first is named first. A train is in a
@@ -84,7 +113,7 @@ train that leaves too soon after the train forming it arrives:
 
 ```
 red.txt: 1T06 leaves Highmoor at 12:32, only 2 minutes after 1T05 arrives there at 12:30 to form it, but railcar trains take 4 minutes to turn round
-1 train leaves too soon after the train forming it arrives
+Turnrounds: checked 8 trains formed by another, and 1 leaves too soon
 ```
 
 The turnround used is the one for the arriving train's running times, or,
@@ -103,7 +132,7 @@ it has platforms, with the trains and the times:
 
 ```
 red.txt: Highmoor has 1 platform, but 1R01 (forming 1R02) and 2T09 are standing there at 13:36
-1 time when more trains are standing at a station than it has platforms
+Platforms: checked 5 stations, and found 1 time with more trains standing than platforms
 ```
 
 A train stands at a station from when it arrives until it leaves, counting

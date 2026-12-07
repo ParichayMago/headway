@@ -112,6 +112,14 @@ std::vector<Clash> find_clashes(const Timetable& timetable) {
     return clashes;
 }
 
+std::size_t count_sections(const Timetable& timetable) {
+    std::size_t sections = 0;
+    for (std::size_t s = 1; s < timetable.stations.size(); ++s) {
+        if (timetable.stations[s].loop || s + 1 == timetable.stations.size()) ++sections;
+    }
+    return sections;
+}
+
 std::string describe_clash(const Timetable& timetable, const Clash& clash) {
     const std::string& first = timetable.trains[clash.first].code;
     const std::string& second = timetable.trains[clash.second].code;

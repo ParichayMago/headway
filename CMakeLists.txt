@@ -29,6 +29,7 @@ add_library(headway_core STATIC
   src/clashes.cpp
   src/turnrounds.cpp
   src/platforms.cpp
+  src/crossings.cpp
   src/table.cpp
   src/render.cpp
   src/pdf.cpp

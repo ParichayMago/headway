@@ -1,4 +1,5 @@
 #include "clashes.hpp"
+#include "crossings.hpp"
 #include "pdf.hpp"
 #include "platforms.hpp"
 #include "print.hpp"
@@ -516,6 +517,97 @@ void test_pdf_writer() {
     CHECK(file.find("/MediaBox [0 0 595.28 841.89]") != std::string::npos);
 }
 
+// D1 stands at Gamma while U1 stands there too and U2 passes, so it crosses
+// them both. U3 terminates at Gamma, so it doesn't cross anything there.
+const std::string crossing_trains = "train D1 down\n  Alpha dep 10:00\n  Beta Halt pass 10:05\n"
+                                    "  Gamma arr 10:10 dep 10:25\n  Delta arr 10:35\n"
+                                    "train U1 up\n  Delta dep 10:00\n  Gamma arr 10:08 dep 10:12\n"
+                                    "  Beta Halt pass 10:17\n  Alpha arr 10:22\n"
+                                    "train U2 up\n  Delta dep 10:10\n  Gamma pass 10:18\n  Beta Halt pass 10:23\n"
+                                    "  Alpha arr 10:28\n"
+                                    "train U3 up\n  Delta dep 10:05\n  Gamma arr 10:12\n";
+
+void test_crossings() {
+    auto result = parse(line_text + crossing_trains);
+    CHECK(result.problems.empty());
+    std::string found;
+    for (const Crossing& c : find_crossings(result.timetable)) {
+        found += result.timetable.stations[c.station].name + ": " + result.timetable.trains[c.down].code + " " +
+                 result.timetable.trains[c.up].code + "\n";
+    }
+    CHECK_EQUAL(found, "Gamma: D1 U1\nGamma: D1 U2\n");
+
+    CHECK_EQUAL(render_working_timetable(result.timetable),
+                "Test Railway\n"
+                "Working timetable: Saturday\n"
+                "\n"
+                "DOWN TRAINS  Alpha to Delta\n"
+                "\n"
+                "Mileage  Station                   D1\n"
+                "-------------------------------------\n"
+                "0m 00ch  Alpha         dep      10:00\n"
+                "1m 40ch  Beta Halt     dep      10/05\n"
+                "3m 05ch  Gamma (loop)  arr      10:10\n"
+                "                       dep      10:25\n"
+                "                       crosses     U1\n"
+                "                                   U2\n"
+                "5m 00ch  Delta         arr      10:35\n"
+                "\n"
+                "UP TRAINS  Delta to Alpha\n"
+                "\n"
+                "Mileage  Station                   U1     U3     U2\n"
+                "---------------------------------------------------\n"
+                "5m 00ch  Delta         dep      10:00  10:05  10:10\n"
+                "3m 05ch  Gamma (loop)  arr      10:08  10:12\n"
+                "                       dep      10:12         10/18\n"
+                "                       crosses     D1            D1\n"
+                "1m 40ch  Beta Halt     dep      10/17         10/23\n"
+                "0m 00ch  Alpha         arr      10:22         10:28\n");
+
+    // Trains there in different minutes don't cross, nor do trains that
+    // start or terminate at the station.
+    auto none = parse(line_text +
+                      "train D1 down\n  Alpha dep 10:00\n  Beta Halt pass 10:05\n  Gamma arr 10:10 dep 10:12\n"
+                      "  Delta arr 10:20\n"
+                      "train U1 up\n  Delta dep 10:05\n  Gamma arr 10:13 dep 10:14\n  Beta Halt pass 10:18\n"
+                      "  Alpha arr 10:22\n"
+                      "train U2 up\n  Gamma dep 10:11\n  Beta Halt pass 10:15\n  Alpha arr 10:19\n"
+                      "train D2 down\n  Alpha dep 10:00\n  Beta Halt pass 10:05\n  Gamma arr 10:11\n");
+    CHECK(none.problems.empty());
+    CHECK(find_crossings(none.timetable).empty());
+
+    // A part of a table keeps only the crosses rows its own trains use.
+    const DirectionTable up = build_direction_table(result.timetable, Direction::Up);
+    const DirectionTable u3 = select_columns(up, 1, 2);
+    std::string kinds;
+    for (const TableRow& row : u3.rows) kinds += row.kind + ",";
+    CHECK_EQUAL(kinds, "dep,arr,,,");
+
+    // In the PDF a crossed train's code widens the column it is in.
+    auto wide = parse(line_text +
+                      "train D1 down\n  Alpha dep 10:00\n  Beta Halt pass 10:05\n  Gamma arr 10:10 dep 10:25\n"
+                      "  Delta arr 10:35\n"
+                      "train D2 down\n  Alpha dep 11:00\n  Beta Halt pass 11:05\n  Gamma pass 11:10\n"
+                      "  Delta arr 11:20\n"
+                      "train RELIEF-RAILCAR up\n  Delta dep 10:00\n  Gamma pass 10:15\n  Beta Halt pass 10:30\n"
+                      "  Alpha arr 10:40\n");
+    CHECK(wide.problems.empty());
+    const pdf::Document doc = print_working_timetable(wide.timetable);
+    CHECK_ON_PAGE(doc);
+    const pdf::Text* crossed = nullptr;
+    const pdf::Text* d2 = nullptr;
+    for (const pdf::Text& t : doc.pages[0].texts) {
+        if (t.text == "RELIEF-RAILCAR" && t.font == pdf::Font::Regular) crossed = &t;
+        if (t.text == "D2") d2 = &t;
+    }
+    CHECK(crossed != nullptr && d2 != nullptr);
+    if (crossed && d2) {
+        const double d2_width = pdf::text_width(pdf::Font::Regular, 11, "00:00") + 10;
+        const double d2_left = d2->x + pdf::text_width(d2->font, d2->size, d2->text) / 2 - d2_width / 2;
+        CHECK(crossed->x + pdf::text_width(crossed->font, crossed->size, crossed->text) + 5 <= d2_left + 0.01);
+    }
+}
+
 void test_print_sample() {
     std::ifstream in(HEADWAY_EXAMPLES_DIR "/sample-day.txt");
     auto result = parse_timetable(in, HEADWAY_EXAMPLES_DIR "/sample-day.txt");
@@ -526,7 +618,13 @@ void test_print_sample() {
     CHECK_ON_PAGE(doc);
     CHECK_PDF_STRUCTURE(pdf::write(doc), 1);
     auto counts = text_counts(doc);
-    for (const Train& train : result.timetable.trains) CHECK(counts[train.code] == 1);
+    // Each train's code heads its column, and the trains crossing at Millford
+    // also appear in each other's crosses rows.
+    for (const Train& train : result.timetable.trains) {
+        const bool crosses = train.code == "2T01" || train.code == "2T02" || train.code == "2T03" || train.code == "2T04";
+        CHECK(counts[train.code] == (crosses ? 2 : 1));
+    }
+    CHECK(counts["crosses"] == 2);
     for (const Station& station : result.timetable.stations) CHECK(counts[station.name] == 2);
     CHECK(counts["Down trains"] == 1 && counts["Up trains"] == 1);
     CHECK(counts["Page 1 of 1"] == 1);
@@ -1046,6 +1144,7 @@ int main() {
     test_times();
     test_stations();
     test_render();
+    test_crossings();
     test_passing_times();
     test_no_trains();
     test_problems();

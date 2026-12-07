@@ -52,12 +52,16 @@ void render_direction(std::ostringstream& out, const Timetable& tt, Direction di
         mileage_width = std::max(mileage_width, format_mileage(station.chains).size());
         station_width = std::max(station_width, station_label(station).size());
     }
-    const std::size_t kind_width = 4;
+    std::size_t kind_width = 4;
+    for (const TableRow& row : table.rows) kind_width = std::max(kind_width, row.kind.size());
     std::vector<std::size_t> cell_widths;
     for (const TableColumn& column : table.columns) {
         cell_widths.push_back(
             std::max({std::size_t{5}, column.code.size(), column.running.size(),
                       static_cast<std::size_t>(widest_word(column.label, characters))}));
+    }
+    for (const TableRow& row : table.rows) {
+        for (std::size_t t = 0; t < row.cells.size(); ++t) cell_widths[t] = std::max(cell_widths[t], row.cells[t].size());
     }
 
     auto line = [&](const std::string& mileage, const std::string& station, const std::string& kind,

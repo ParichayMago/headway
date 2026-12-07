@@ -19,7 +19,8 @@ struct TableColumn {
 
 struct TableRow {
     std::size_t station = 0;  // index into Timetable::stations
-    std::string kind;         // "arr" or "dep", or empty if no train has a time there
+    std::string kind;         // "arr", "dep" or "crosses"; empty for a further crosses row, or if no
+                              // train has a time there
     std::vector<std::string> cells;
 };
 
@@ -35,6 +36,8 @@ DirectionTable build_direction_table(const Timetable& timetable, Direction direc
 
 // The table for just the columns from first to end, without the rows those
 // trains have no times in. Every station keeps at least one row.
+// Under a station's times come its crosses rows, giving the number of each
+// train a train crosses there, one to a row.
 DirectionTable select_columns(const DirectionTable& table, std::size_t first, std::size_t end);
 
 // A passing time as written in a working timetable, in the dep row with a

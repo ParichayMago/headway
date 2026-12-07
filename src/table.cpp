@@ -1,5 +1,7 @@
 #include "table.hpp"
 
+#include "crossings.hpp"
+
 #include <algorithm>
 #include <numeric>
 #include <sstream>
@@ -33,6 +35,17 @@ DirectionTable build_direction_table(const Timetable& tt, Direction direction) {
         for (const Call& call : trains[t]->calls) calls[t][call.station] = &call;
     }
 
+    // crosses[t][s] is the trains train t crosses at station s, in the order they get there.
+    std::vector<std::vector<std::vector<std::string>>> crosses(
+        trains.size(), std::vector<std::vector<std::string>>(tt.stations.size()));
+    for (const Crossing& crossing : find_crossings(tt)) {
+        const std::size_t ours = direction == Direction::Down ? crossing.down : crossing.up;
+        const std::size_t theirs = direction == Direction::Down ? crossing.up : crossing.down;
+        auto column = std::find(trains.begin(), trains.end(), &tt.trains[ours]);
+        if (column == trains.end()) continue;
+        crosses[static_cast<std::size_t>(column - trains.begin())][crossing.station].push_back(tt.trains[theirs].code);
+    }
+
     for (std::size_t s : order) {
         std::vector<std::string> arrive(trains.size());
         std::vector<std::string> depart(trains.size());
@@ -45,6 +58,19 @@ DirectionTable build_direction_table(const Timetable& tt, Direction direction) {
         }
         table.rows.push_back({s, "arr", arrive});
         table.rows.push_back({s, "dep", depart});
+        // One row for each train crossed, for the train that crosses the most there.
+        for (std::size_t k = 0;; ++k) {
+            std::vector<std::string> crossed(trains.size());
+            bool any = false;
+            for (std::size_t t = 0; t < trains.size(); ++t) {
+                if (k < crosses[t][s].size()) {
+                    crossed[t] = crosses[t][s][k];
+                    any = true;
+                }
+            }
+            if (!any) break;
+            table.rows.push_back({s, k == 0 ? "crosses" : "", crossed});
+        }
     }
     return select_columns(table, 0, table.columns.size());
 }
