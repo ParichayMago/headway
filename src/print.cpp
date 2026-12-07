@@ -3,6 +3,7 @@
 #include "table.hpp"
 
 #include <algorithm>
+#include <deque>
 
 namespace headway {
 
@@ -39,11 +40,10 @@ const std::string loop_suffix = " (loop)";
 // Baseline for text in a row of the given height starting at top.
 double baseline(double top, double height, double size) { return top + (height + size * 0.72) / 2; }
 
-// A part of one direction's table: some of its trains and some of its stations.
+// A part of one direction's table: the trains in a DirectionTable made for
+// the part, and some or all of its rows.
 struct Block {
     const DirectionTable* table = nullptr;
-    std::size_t first_column = 0;
-    std::size_t end_column = 0;
     std::size_t first_row = 0;
     std::size_t end_row = 0;
     bool continued = false;
@@ -83,6 +83,7 @@ private:
     const Timetable& tt_;
     pdf::Document doc_;
     std::vector<DirectionTable> tables_;
+    std::deque<DirectionTable> parts_;  // each part's trains, with only the rows they use
     double mileage_width_ = 0;
     double station_width_ = 0;
     double kind_width_ = 0;
@@ -120,7 +121,8 @@ private:
                 std::max(mileage_width_, pdf::text_width(Font::Regular, small_size, format_mileage(station.chains)));
             station_width_ = std::max(station_width_, station_name_width(station));
         }
-        kind_width_ = pdf::text_width(Font::Regular, small_size, "pass");
+        kind_width_ = std::max(pdf::text_width(Font::Regular, small_size, "arr"),
+                               pdf::text_width(Font::Regular, small_size, "dep"));
         mileage_width_ += 2 * cell_padding;
         station_width_ += 2 * cell_padding + 4;
         kind_width_ += 2 * cell_padding;
@@ -135,16 +137,12 @@ private:
     }
 
     static bool any_running(const Block& b) {
-        for (std::size_t c = b.first_column; c < b.end_column; ++c) {
-            if (!b.table->columns[c].running.empty()) return true;
-        }
-        return false;
+        return std::any_of(b.table->columns.begin(), b.table->columns.end(),
+                           [](const TableColumn& c) { return !c.running.empty(); });
     }
     static bool any_label(const Block& b) {
-        for (std::size_t c = b.first_column; c < b.end_column; ++c) {
-            if (!b.table->columns[c].label.empty()) return true;
-        }
-        return false;
+        return std::any_of(b.table->columns.begin(), b.table->columns.end(),
+                           [](const TableColumn& c) { return !c.label.empty(); });
     }
 
     static double table_header_height(const Block& b) {
@@ -159,10 +157,10 @@ private:
     // Splits a direction's trains into as few parts as fit across the page,
     // sharing them out evenly, and its stations into as few parts as fit
     // down an empty page.
-    void split(const DirectionTable& table, std::vector<Block>& blocks) const {
+    void split(const DirectionTable& table, std::vector<Block>& blocks) {
         const std::size_t n = table.columns.size();
         if (n == 0) {
-            blocks.push_back({&table, 0, 0, 0, 0, false});
+            blocks.push_back({&table, 0, 0, false});
             return;
         }
         std::vector<double> widths;
@@ -195,24 +193,23 @@ private:
         if (fits) starts = even;
 
         // Rows are split only between stations, and only if the table won't fit down an empty page.
-        std::vector<std::pair<std::size_t, std::size_t>> row_parts;
         for (std::size_t p = 0; p < starts.size(); ++p) {
-            const std::size_t first_column = starts[p];
-            const std::size_t end_column = p + 1 < starts.size() ? starts[p + 1] : n;
-            Block probe{&table, first_column, end_column, 0, 0, p > 0};
+            const DirectionTable& part =
+                parts_.emplace_back(select_columns(table, starts[p], p + 1 < starts.size() ? starts[p + 1] : n));
+            const Block probe{&part, 0, 0, p > 0};
             const double room = content_bottom() - content_top() - block_heading_height - table_header_height(probe);
             const auto max_rows = std::max<std::size_t>(1, static_cast<std::size_t>(room / row_height));
             std::size_t first_row = 0;
             bool continued = p > 0;
-            while (first_row < table.rows.size()) {
+            while (first_row < part.rows.size()) {
                 std::size_t end_row = first_row;
                 std::size_t last_station_end = first_row;
-                while (end_row < table.rows.size() && end_row - first_row < max_rows) {
+                while (end_row < part.rows.size() && end_row - first_row < max_rows) {
                     ++end_row;
-                    if (end_row == table.rows.size() || starts_station(table, end_row)) last_station_end = end_row;
+                    if (end_row == part.rows.size() || starts_station(part, end_row)) last_station_end = end_row;
                 }
-                if (end_row < table.rows.size() && last_station_end > first_row) end_row = last_station_end;
-                blocks.push_back({&table, first_column, end_column, first_row, end_row, continued});
+                if (end_row < part.rows.size() && last_station_end > first_row) end_row = last_station_end;
+                blocks.push_back({&part, first_row, end_row, continued});
                 first_row = end_row;
                 continued = true;
             }
@@ -264,7 +261,7 @@ private:
         std::vector<double> column_x;
         std::vector<double> column_w;
         double x = kind_x + kind_width_;
-        for (std::size_t c = b.first_column; c < b.end_column; ++c) {
+        for (std::size_t c = 0; c < table.columns.size(); ++c) {
             column_x.push_back(x);
             column_w.push_back(column_width(table.columns[c]));
             x += column_w.back();
@@ -294,7 +291,7 @@ private:
         const bool running = any_running(b);
         const bool label = any_label(b);
         for (std::size_t i = 0; i < column_x.size(); ++i) {
-            const TableColumn& column = table.columns[b.first_column + i];
+            const TableColumn& column = table.columns[i];
             text_centred(column_x[i], column_w[i], code_y, Font::Bold, body_size, column.code);
             double t = sub_top;
             if (running) {
@@ -325,7 +322,7 @@ private:
             text(kind_x + cell_padding, body_y, Font::Regular, small_size, row.kind);
             for (std::size_t i = 0; i < column_x.size(); ++i) {
                 text_centred(column_x[i], column_w[i], body_y, Font::Regular, body_size,
-                             row.cells[b.first_column + i]);
+                             row.cells[i]);
             }
         }
 

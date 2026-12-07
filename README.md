@@ -49,7 +49,8 @@ stations shaded so a train's times are easy to follow across the page.
 If a direction has more trains than fit across a page, its table is split
 into parts, each repeating the station names. The trains are shared out
 evenly between the parts, and each part after the first is marked
-"(continued)". Parts follow one another down the page while there is room,
+"(continued)". Each part leaves out any arr or dep row its own trains have
+no times in. Parts follow one another down the page while there is room,
 so an ordinary day usually fits on one sheet, with the down trains above the
 up. Every page carries the railway's name, the day and a page number.
 
@@ -119,7 +120,9 @@ train 1Z90 down label Dining
 
 Each train's column in the printed timetable is headed by its code, the
 name of its running times (such as `steam` or `railcar`) underneath, and
-its label under that.
+its label under that. Each station has an arr row and a dep row, leaving out
+either if no train has a time in it. A passing time goes in the dep row,
+written with a stroke, as in `08/35`.
 
 ### Keeping the line in a file of its own
 

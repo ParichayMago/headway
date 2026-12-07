@@ -1,6 +1,7 @@
 #include "pdf.hpp"
 #include "print.hpp"
 #include "render.hpp"
+#include "table.hpp"
 #include "timetable.hpp"
 
 #include <cctype>
@@ -124,8 +125,7 @@ void test_render() {
                 "-----------------------------------------\n"
                 "0m 00ch  Alpha         dep   10:00  11:00\n"
                 "1m 40ch  Beta Halt     arr   10:05\n"
-                "                       dep   10:06\n"
-                "                       pass         11:05\n"
+                "                       dep   10:06  11/05\n"
                 "3m 05ch  Gamma (loop)  arr   10:11  11:10\n"
                 "                       dep          11:12\n"
                 "5m 00ch  Delta         arr          11:20\n"
@@ -138,6 +138,31 @@ void test_render() {
                 "3m 05ch  Gamma (loop)  dep   10:30\n"
                 "1m 40ch  Beta Halt     dep   10:36\n"
                 "0m 00ch  Alpha         arr   10:41\n");
+}
+
+void test_passing_times() {
+    // Passing times go in the dep row with a stroke, and a station only ever
+    // passed has no arr row.
+    auto result = parse(line_text +
+                        "train 1 down\n Alpha dep 09:55\n Beta Halt pass 10:01\n Gamma pass 10:08\n Delta arr 10:15\n");
+    CHECK(result.problems.empty());
+    CHECK_EQUAL(render_working_timetable(result.timetable),
+                "Test Railway\n"
+                "Working timetable: Saturday\n"
+                "\n"
+                "DOWN TRAINS  Alpha to Delta\n"
+                "\n"
+                "Mileage  Station                 1\n"
+                "----------------------------------\n"
+                "0m 00ch  Alpha         dep   09:55\n"
+                "1m 40ch  Beta Halt     dep   10/01\n"
+                "3m 05ch  Gamma (loop)  dep   10/08\n"
+                "5m 00ch  Delta         arr   10:15\n"
+                "\n"
+                "UP TRAINS  Delta to Alpha\n"
+                "\n"
+                "No up trains.\n");
+    CHECK(format_passing_time(8 * 60 + 35) == "08/35");
 }
 
 void test_no_trains() {
@@ -347,8 +372,7 @@ void test_render_running_and_labels() {
                 "--------------------------------------------------\n"
                 "0m 00ch  Alpha         dep   10:00    11:00  12:00\n"
                 "2m 00ch  Beta Halt     arr   10:07    11:06\n"
-                "                       dep   10:08    11:07\n"
-                "                       pass                  12:05\n"
+                "                       dep   10:08    11:07  12/05\n"
                 "4m 00ch  Gamma (loop)  arr   10:14    11:12  12:10\n"
                 "                       dep   10:16\n"
                 "6m 00ch  Delta         arr   10:24\n"
@@ -621,6 +645,47 @@ void test_include_problems() {
                 "red.txt:0: the line needs at least two stations\n");
 }
 
+void test_select_columns() {
+    auto result = parse(timed_line + "train A down steam\n Alpha dep 10:00\n Delta\n"
+                                     "train B down steam\n Alpha dep 11:00\n Beta Halt pass\n Gamma\n");
+    CHECK(result.problems.empty());
+    const DirectionTable table = build_direction_table(result.timetable, Direction::Down);
+    CHECK(table.rows.size() == 6);  // Alpha dep, Beta Halt arr and dep, Gamma arr and dep, Delta arr
+    const DirectionTable part = select_columns(table, 1, 2);
+    CHECK(part.columns.size() == 1 && part.columns[0].code == "B");
+    std::string rows;
+    for (const TableRow& row : part.rows) {
+        rows += result.timetable.stations[row.station].name + " " + row.kind + " " + row.cells[0] + "\n";
+    }
+    CHECK_EQUAL(rows, "Alpha dep 11:00\nBeta Halt dep 11/07\nGamma arr 11:13\nDelta  \n");
+}
+
+void test_print_parts_drop_empty_rows() {
+    // The last part of the down table has only trains that run through
+    // without stopping, so it has no arr rows except where they terminate.
+    std::string text = timed_line;
+    for (int i = 0; i < 40; ++i) {
+        const bool passing = i >= 26;  // the trains in the last of three parts
+        text += "train D" + std::to_string(i) + " down steam" + (passing ? " label LE" : "") + "\n Alpha dep " +
+                format_time(8 * 60 + 15 * i) + "\n" + (passing ? " Beta Halt pass\n Gamma pass\n" : "") + " Delta\n";
+    }
+    auto result = parse(text);
+    CHECK(result.problems.empty());
+    const pdf::Document doc = print_working_timetable(result.timetable);
+    std::vector<int> arr_rows;
+    for (const pdf::Page& page : doc.pages) {
+        for (const pdf::Text& t : page.texts) {
+            if (t.text == "Down trains" || t.text == "Up trains") arr_rows.push_back(0);
+            if (t.text == "arr") ++arr_rows.back();
+        }
+    }
+    CHECK(arr_rows.size() == 4);  // three parts of down trains, then "No up trains."
+    if (arr_rows.size() == 4) {
+        CHECK(arr_rows[0] == 3 && arr_rows[1] == 3);
+        CHECK(arr_rows[2] == 1);
+    }
+}
+
 void test_example_file() {
     std::ifstream in(HEADWAY_EXAMPLES_DIR "/sample-day.txt");
     CHECK(in.good());
@@ -637,6 +702,7 @@ int main() {
     test_times();
     test_stations();
     test_render();
+    test_passing_times();
     test_no_trains();
     test_problems();
     test_worked_out_times();
@@ -644,6 +710,8 @@ int main() {
     test_render_running_and_labels();
     test_include();
     test_include_problems();
+    test_select_columns();
+    test_print_parts_drop_empty_rows();
     test_example_file();
     test_pdf_writer();
     test_print_sample();

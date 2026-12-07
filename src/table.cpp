@@ -33,27 +33,48 @@ DirectionTable build_direction_table(const Timetable& tt, Direction direction) {
     }
 
     for (std::size_t s : order) {
-        bool any_row = false;
-        for (const char* kind : {"arr", "dep", "pass"}) {
-            const std::string k = kind;
-            std::vector<std::string> cells(trains.size());
-            bool any = false;
-            for (std::size_t t = 0; t < trains.size(); ++t) {
-                const Call* call = calls[t][s];
-                if (!call) continue;
-                const std::optional<Time>& time = k == "arr" ? call->arrive : k == "dep" ? call->depart : call->pass;
-                if (time) {
-                    cells[t] = format_time(*time);
-                    any = true;
-                }
-            }
-            if (!any) continue;
-            table.rows.push_back({s, k, cells});
-            any_row = true;
+        std::vector<std::string> arrive(trains.size());
+        std::vector<std::string> depart(trains.size());
+        for (std::size_t t = 0; t < trains.size(); ++t) {
+            const Call* call = calls[t][s];
+            if (!call) continue;
+            if (call->arrive) arrive[t] = format_time(*call->arrive);
+            if (call->depart) depart[t] = format_time(*call->depart);
+            if (call->pass) depart[t] = format_passing_time(*call->pass);
         }
-        if (!any_row) table.rows.push_back({s, "", std::vector<std::string>(trains.size())});
+        table.rows.push_back({s, "arr", arrive});
+        table.rows.push_back({s, "dep", depart});
     }
-    return table;
+    return select_columns(table, 0, table.columns.size());
+}
+
+DirectionTable select_columns(const DirectionTable& table, std::size_t first, std::size_t end) {
+    DirectionTable selected;
+    selected.direction = table.direction;
+    selected.from = table.from;
+    selected.to = table.to;
+    selected.columns.assign(table.columns.begin() + static_cast<std::ptrdiff_t>(first),
+                            table.columns.begin() + static_cast<std::ptrdiff_t>(end));
+    for (std::size_t r = 0; r < table.rows.size();) {
+        const std::size_t station = table.rows[r].station;
+        bool kept = false;
+        for (; r < table.rows.size() && table.rows[r].station == station; ++r) {
+            const auto& cells = table.rows[r].cells;
+            std::vector<std::string> part(cells.begin() + static_cast<std::ptrdiff_t>(first),
+                                          cells.begin() + static_cast<std::ptrdiff_t>(end));
+            if (std::all_of(part.begin(), part.end(), [](const std::string& c) { return c.empty(); })) continue;
+            selected.rows.push_back({station, table.rows[r].kind, std::move(part)});
+            kept = true;
+        }
+        if (!kept) selected.rows.push_back({station, "", std::vector<std::string>(end - first)});
+    }
+    return selected;
+}
+
+std::string format_passing_time(Time time) {
+    std::string text = format_time(time);
+    text[2] = '/';
+    return text;
 }
 
 bool starts_station(const DirectionTable& table, std::size_t row) {
