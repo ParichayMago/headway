@@ -120,9 +120,12 @@ train 1Z90 down label Dining
 
 Each train's column in the printed timetable is headed by its code, the
 name of its running times (such as `steam` or `railcar`) underneath, and
-its label under that. Each station has an arr row and a dep row, leaving out
-either if no train has a time in it. A passing time goes in the dep row,
-written with a stroke, as in `08/35`.
+its label under that. A long label wraps between words onto as many lines
+as it needs, so it doesn't widen its column beyond its longest word.
+
+Each station has an arr row and a dep row, leaving out either if no train
+has a time in it. A passing time goes in the dep row, written with a
+stroke, as in `08/35`.
 
 ### Keeping the line in a file of its own
 

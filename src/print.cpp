@@ -23,6 +23,7 @@ constexpr double small_size = 8.5;
 
 constexpr double row_height = 15;
 constexpr double small_row_height = 11;
+constexpr double label_line_height = 10;
 constexpr double cell_padding = 5;
 constexpr double block_heading_height = 20;
 constexpr double block_gap = 18;
@@ -132,21 +133,31 @@ private:
         double width = pdf::text_width(Font::Regular, body_size, "00:00");
         width = std::max(width, pdf::text_width(Font::Bold, body_size, column.code));
         width = std::max(width, pdf::text_width(Font::Regular, small_size, column.running));
-        width = std::max(width, pdf::text_width(Font::Bold, small_size, column.label));
+        width = std::max(width, widest_word(column.label, measure_label));
         return width + 2 * cell_padding;
+    }
+
+    static double measure_label(const std::string& text) { return pdf::text_width(Font::Bold, small_size, text); }
+
+    static std::vector<std::string> label_lines(const TableColumn& column) {
+        return wrap_words(column.label, column_width(column) - 2 * cell_padding, measure_label);
     }
 
     static bool any_running(const Block& b) {
         return std::any_of(b.table->columns.begin(), b.table->columns.end(),
                            [](const TableColumn& c) { return !c.running.empty(); });
     }
-    static bool any_label(const Block& b) {
-        return std::any_of(b.table->columns.begin(), b.table->columns.end(),
-                           [](const TableColumn& c) { return !c.label.empty(); });
+    // The most lines any train's label in the block wraps onto.
+    static std::size_t label_line_count(const Block& b) {
+        std::size_t lines = 0;
+        for (const TableColumn& column : b.table->columns) lines = std::max(lines, label_lines(column).size());
+        return lines;
     }
 
     static double table_header_height(const Block& b) {
-        return row_height + (any_running(b) ? small_row_height : 0) + (any_label(b) ? small_row_height : 0);
+        const std::size_t label = label_line_count(b);
+        return row_height + (any_running(b) ? small_row_height : 0) +
+               (label > 0 ? label_line_height * static_cast<double>(label) + 2 : 0);
     }
 
     static double block_height(const Block& b) {
@@ -289,7 +300,6 @@ private:
         text(station_x + cell_padding, code_y, Font::Regular, small_size, station_heading);
         double sub_top = table_top + row_height;
         const bool running = any_running(b);
-        const bool label = any_label(b);
         for (std::size_t i = 0; i < column_x.size(); ++i) {
             const TableColumn& column = table.columns[i];
             text_centred(column_x[i], column_w[i], code_y, Font::Bold, body_size, column.code);
@@ -299,9 +309,10 @@ private:
                              small_size, column.running);
                 t += small_row_height;
             }
-            if (label) {
-                text_centred(column_x[i], column_w[i], baseline(t, small_row_height, small_size) - 1, Font::Bold,
-                             small_size, column.label);
+            for (const std::string& line : label_lines(column)) {
+                text_centred(column_x[i], column_w[i], baseline(t, label_line_height, small_size), Font::Bold,
+                             small_size, line);
+                t += label_line_height;
             }
         }
 

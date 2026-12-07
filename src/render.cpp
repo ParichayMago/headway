@@ -28,6 +28,8 @@ std::string upper(std::string text) {
     return text;
 }
 
+double characters(const std::string& text) { return static_cast<double>(text.size()); }
+
 std::string station_label(const Station& station) {
     return station.loop ? station.name + " (loop)" : station.name;
 }
@@ -54,7 +56,8 @@ void render_direction(std::ostringstream& out, const Timetable& tt, Direction di
     std::vector<std::size_t> cell_widths;
     for (const TableColumn& column : table.columns) {
         cell_widths.push_back(
-            std::max({std::size_t{5}, column.code.size(), column.running.size(), column.label.size()}));
+            std::max({std::size_t{5}, column.code.size(), column.running.size(),
+                      static_cast<std::size_t>(widest_word(column.label, characters))}));
     }
 
     auto line = [&](const std::string& mileage, const std::string& station, const std::string& kind,
@@ -67,11 +70,13 @@ void render_direction(std::ostringstream& out, const Timetable& tt, Direction di
 
     std::vector<std::string> codes;
     std::vector<std::string> runnings;
-    std::vector<std::string> labels;
+    std::vector<std::vector<std::string>> labels;
+    std::size_t label_lines = 0;
     for (const TableColumn& column : table.columns) {
         codes.push_back(column.code);
         runnings.push_back(column.running);
-        labels.push_back(column.label);
+        labels.push_back(wrap_words(column.label, static_cast<double>(cell_widths[labels.size()]), characters));
+        label_lines = std::max(label_lines, labels.back().size());
     }
     auto any = [](const std::vector<std::string>& cells) {
         return std::any_of(cells.begin(), cells.end(), [](const std::string& c) { return !c.empty(); });
@@ -79,7 +84,11 @@ void render_direction(std::ostringstream& out, const Timetable& tt, Direction di
     const std::string heading = line(mileage_heading, station_heading, "", codes);
     out << heading << '\n';
     if (any(runnings)) out << line("", "", "", runnings) << '\n';
-    if (any(labels)) out << line("", "", "", labels) << '\n';
+    for (std::size_t l = 0; l < label_lines; ++l) {
+        std::vector<std::string> cells;
+        for (const auto& label : labels) cells.push_back(l < label.size() ? label[l] : "");
+        out << line("", "", "", cells) << '\n';
+    }
     out << std::string(heading.size(), '-') << '\n';
     for (std::size_t r = 0; r < table.rows.size(); ++r) {
         const TableRow& row = table.rows[r];

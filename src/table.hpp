@@ -2,6 +2,7 @@
 
 #include "timetable.hpp"
 
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -42,6 +43,15 @@ std::string format_passing_time(Time time);
 
 // True for the first row of each station, which carries its mileage and name.
 bool starts_station(const DirectionTable& table, std::size_t row);
+
+// Splits text into lines no wider than width, breaking between words. A word
+// wider than width gets a line to itself. measure gives the width of a piece
+// of text, in the same units as width.
+using Measure = std::function<double(const std::string&)>;
+std::vector<std::string> wrap_words(const std::string& text, double width, const Measure& measure);
+
+// The width of the widest word in text.
+double widest_word(const std::string& text, const Measure& measure);
 
 std::string direction_heading(Direction direction);  // "Down trains" or "Up trains"
 std::string no_trains_text(Direction direction);     // "No down trains."

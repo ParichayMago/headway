@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <numeric>
+#include <sstream>
 
 namespace headway {
 
@@ -79,6 +80,28 @@ std::string format_passing_time(Time time) {
 
 bool starts_station(const DirectionTable& table, std::size_t row) {
     return row == 0 || table.rows[row - 1].station != table.rows[row].station;
+}
+
+std::vector<std::string> wrap_words(const std::string& text, double width, const Measure& measure) {
+    std::vector<std::string> lines;
+    std::istringstream in(text);
+    std::string word;
+    while (in >> word) {
+        if (!lines.empty() && measure(lines.back() + " " + word) <= width) {
+            lines.back() += " " + word;
+        } else {
+            lines.push_back(word);
+        }
+    }
+    return lines;
+}
+
+double widest_word(const std::string& text, const Measure& measure) {
+    double widest = 0;
+    std::istringstream in(text);
+    std::string word;
+    while (in >> word) widest = std::max(widest, measure(word));
+    return widest;
 }
 
 std::string direction_heading(Direction direction) {

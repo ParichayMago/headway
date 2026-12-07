@@ -380,13 +380,37 @@ void test_render_running_and_labels() {
                 "UP TRAINS  Delta to Alpha\n"
                 "\n"
                 "No up trains.\n");
-    // Labels can be more than one word, and widen the column to fit.
-    auto wide = parse(timed_line + "train 1 down steam label Dining special\n Alpha dep 10:00\n Beta Halt\n");
+    // A long label wraps between words onto extra lines, keeping its column
+    // only as wide as its widest word.
+    auto wide = parse(timed_line + "train 1D01 down steam label ECS\n Alpha dep 10:00\n Delta\n"
+                                   "train 1D03 down railcar label Last train, connects with 18:40 bus\n"
+                                   " Alpha dep 18:00\n Delta\n");
     CHECK(wide.problems.empty());
-    CHECK(wide.timetable.trains[0].label == "Dining special");
-    const std::string wide_text = render_working_timetable(wide.timetable);
-    CHECK(wide_text.find('\n' + std::string(29, ' ') + "Dining special\n") != std::string::npos);
-    CHECK(wide_text.find("\n0m 00ch  Alpha         dep " + std::string(11, ' ') + "10:00\n") != std::string::npos);
+    CHECK(wide.timetable.trains[1].label == "Last train, connects with 18:40 bus");
+    CHECK_EQUAL(render_working_timetable(wide.timetable),
+                "Working timetable\n"
+                "\n"
+                "DOWN TRAINS  Alpha to Delta\n"
+                "\n"
+                "Mileage  Station              1D01      1D03\n"
+                "                             steam   railcar\n"
+                "                               ECS      Last\n"
+                "                                      train,\n"
+                "                                    connects\n"
+                "                                        with\n"
+                "                                       18:40\n"
+                "                                         bus\n"
+                "--------------------------------------------\n"
+                "0m 00ch  Alpha         dep   10:00     18:00\n"
+                "2m 00ch  Beta Halt     arr   10:07     18:06\n"
+                "                       dep   10:08     18:07\n"
+                "4m 00ch  Gamma (loop)  arr   10:14     18:12\n"
+                "                       dep   10:16     18:14\n"
+                "6m 00ch  Delta         arr   10:24     18:21\n"
+                "\n"
+                "UP TRAINS  Delta to Alpha\n"
+                "\n"
+                "No up trains.\n");
     CHECK_EQUAL(problems_with_timed("train 1 down steam label\n Alpha dep 10:00\n Delta\n"),
                 "8: 'label' needs a label after it, e.g. label ECS\n");
     CHECK_EQUAL(problems_with_timed("train 1 label ECS\n Alpha dep 10:00\n Delta\n"),
@@ -686,6 +710,57 @@ void test_print_parts_drop_empty_rows() {
     }
 }
 
+void test_wrap_words() {
+    auto chars = [](const std::string& t) { return static_cast<double>(t.size()); };
+    using Lines = std::vector<std::string>;
+    CHECK(wrap_words("Last train, connects with 18:40 bus", 12, chars) ==
+          Lines({"Last train,", "connects", "with 18:40", "bus"}));
+    CHECK(wrap_words("ECS", 5, chars) == Lines({"ECS"}));
+    CHECK(wrap_words("Unaccompanied", 5, chars) == Lines({"Unaccompanied"}));
+    CHECK(wrap_words("", 5, chars).empty());
+    CHECK(wrap_words("  a   b  ", 3, chars) == Lines({"a b"}));
+    CHECK(widest_word("Last train, connects", chars) == 8);
+}
+
+void test_print_wraps_labels() {
+    // Thirteen trains each way fit across one page even when one has a long label.
+    std::string text = timed_line + "running railcar up 6 5 7\n";
+    for (int i = 0; i < 13; ++i) {
+        const std::string start = format_time(8 * 60 + 40 * i);
+        text += "train D" + std::to_string(i) + " down steam\n Alpha dep " + start + "\n Delta\n";
+        text += "train U" + std::to_string(i) + " up railcar" +
+                (i == 12 ? " label Last train, connects with 18:40 bus" : "") + "\n Delta dep " + start + "\n Alpha\n";
+    }
+    auto result = parse(text);
+    CHECK(result.problems.empty());
+    const pdf::Document doc = print_working_timetable(result.timetable);
+    CHECK_ON_PAGE(doc);
+    auto counts = text_counts(doc);
+    CHECK(doc.pages.size() == 1);
+    CHECK(counts["Down trains"] == 1 && counts["Up trains"] == 1);
+    CHECK(counts["Last"] == 1 && counts["connects"] == 1 && counts["bus"] == 1);
+
+    // The label's lines sit in its column, one under another.
+    std::vector<const pdf::Text*> lines;
+    const pdf::Text* code = nullptr;
+    for (const pdf::Text& t : doc.pages[0].texts) {
+        if (t.text == "U12") code = &t;
+        if (t.text == "Last" || t.text == "train," || t.text == "connects" || t.text == "with" || t.text == "18:40" ||
+            t.text == "bus") {
+            lines.push_back(&t);
+        }
+    }
+    CHECK(code != nullptr && lines.size() == 6);
+    if (code && lines.size() == 6) {
+        const double centre = code->x + pdf::text_width(code->font, code->size, code->text) / 2;
+        for (std::size_t i = 0; i < lines.size(); ++i) {
+            const pdf::Text& t = *lines[i];
+            CHECK(std::fabs(t.x + pdf::text_width(t.font, t.size, t.text) / 2 - centre) < 0.01);
+            if (i > 0) CHECK(t.y > lines[i - 1]->y);
+        }
+    }
+}
+
 void test_example_file() {
     std::ifstream in(HEADWAY_EXAMPLES_DIR "/sample-day.txt");
     CHECK(in.good());
@@ -712,6 +787,8 @@ int main() {
     test_include_problems();
     test_select_columns();
     test_print_parts_drop_empty_rows();
+    test_wrap_words();
+    test_print_wraps_labels();
     test_example_file();
     test_pdf_writer();
     test_print_sample();
