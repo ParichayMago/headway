@@ -1,3 +1,4 @@
+#include "clashes.hpp"
 #include "pdf.hpp"
 #include "print.hpp"
 #include "render.hpp"
@@ -6,6 +7,7 @@
 #include <fstream>
 #include <iostream>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -16,8 +18,20 @@ const char* const usage =
     "standard input if FILE is -) and prints the working timetable for that day,\n"
     "down trains first and then up. See README.md for the file format.\n"
     "\n"
+    "Afterwards it lists any times two trains would be in the same single line\n"
+    "section at once.\n"
+    "\n"
     "  --pdf OUTPUT.pdf  write the working timetable to OUTPUT.pdf on landscape A4\n"
     "                    pages instead of printing it\n";
+
+void report_clashes(const headway::Timetable& timetable, const std::string& path) {
+    const std::vector<headway::Clash> clashes = headway::find_clashes(timetable);
+    if (clashes.empty()) return;
+    for (const auto& clash : clashes) std::cerr << path << ": " << headway::describe_clash(timetable, clash) << '\n';
+    const auto count = clashes.size();
+    std::cerr << count << (count == 1 ? " clash" : " clashes")
+              << " found where trains would be in the same single line section at once\n";
+}
 
 }  // namespace
 
@@ -69,8 +83,10 @@ int main(int argc, char** argv) {
         return 1;
     }
 
+    const std::string name = path == "-" ? "<stdin>" : path;
     if (pdf_path.empty()) {
-        std::cout << headway::render_working_timetable(result.timetable);
+        std::cout << headway::render_working_timetable(result.timetable) << std::flush;
+        report_clashes(result.timetable, name);
         return 0;
     }
 
@@ -83,6 +99,7 @@ int main(int argc, char** argv) {
         return 2;
     }
     const auto pages = document.pages.size();
-    std::cout << "Wrote " << pdf_path << " (" << pages << (pages == 1 ? " page" : " pages") << ")\n";
+    std::cout << "Wrote " << pdf_path << " (" << pages << (pages == 1 ? " page" : " pages") << ")\n" << std::flush;
+    report_clashes(result.timetable, name);
     return 0;
 }

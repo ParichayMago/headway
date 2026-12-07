@@ -1,3 +1,4 @@
+#include "clashes.hpp"
 #include "pdf.hpp"
 #include "print.hpp"
 #include "render.hpp"
@@ -761,6 +762,71 @@ void test_print_wraps_labels() {
     }
 }
 
+// Parses line_text plus the given trains and describes the clashes, one per line.
+std::string clashes_in(const std::string& trains) {
+    auto result = parse(line_text + trains);
+    std::string text;
+    for (const auto& p : result.problems) text += "problem: " + p.message + "\n";
+    if (!result.problems.empty()) return text;
+    for (const Clash& clash : find_clashes(result.timetable)) text += describe_clash(result.timetable, clash) + "\n";
+    return text;
+}
+
+void test_clashes() {
+    // Alpha and Delta are the ends of the line and Gamma has a loop, so the
+    // sections are Alpha to Gamma and Gamma to Delta. Beta Halt has no loop.
+    const std::string down_d1 =
+        "train D1 down\n"
+        "  Alpha dep 10:00\n  Beta Halt pass 10:05\n  Gamma arr 10:10 dep 10:12\n  Delta arr 10:20\n";
+
+    // Crossing at Gamma, with the up train leaving in the minute the down one arrives.
+    CHECK_EQUAL(clashes_in(down_d1 + "train U1 up\n"
+                                     "  Delta dep 09:55\n  Gamma arr 10:03 dep 10:10\n"
+                                     "  Beta Halt pass 10:15\n  Alpha arr 10:20\n"),
+                "");
+
+    // Meeting head on between Alpha and Gamma.
+    CHECK_EQUAL(clashes_in(down_d1 + "train U2 up\n"
+                                     "  Delta dep 09:50\n  Gamma pass 10:02\n"
+                                     "  Beta Halt arr 10:06 dep 10:07\n  Alpha arr 10:12\n"),
+                "D1 and U2 are both between Alpha and Gamma from 10:02 to 10:10\n");
+
+    // One train catching up with another going the same way; the one that
+    // entered first is named first, whatever the order in the file.
+    CHECK_EQUAL(clashes_in("train D2 down\n  Alpha dep 10:08\n  Beta Halt pass 10:11\n  Gamma arr 10:15\n" + down_d1),
+                "D1 and D2 are both between Alpha and Gamma from 10:08 to 10:10\n");
+
+    // A train passing Gamma leaves one section and enters the next in the
+    // same minute, so it doesn't clash with a train that has just left the
+    // section ahead of it, nor with one entering the section behind it.
+    CHECK_EQUAL(clashes_in("train D3 down\n  Alpha dep 09:30\n  Beta Halt pass 09:35\n  Gamma pass 10:12\n"
+                           "  Delta arr 10:30\n"
+                           "train U3 up\n  Delta dep 09:40\n  Gamma arr 09:50 dep 09:51\n  Beta Halt pass 09:56\n"
+                           "  Alpha arr 10:00\n"),
+                "D3 and U3 are both between Alpha and Gamma from 09:51 to 10:00\n");
+    CHECK_EQUAL(clashes_in(down_d1 + "train U4 up\n  Gamma dep 10:12\n  Beta Halt pass 10:16\n  Alpha arr 10:20\n"),
+                "");
+
+    // A train starting or terminating at Beta Halt is still in the section
+    // between Alpha and Gamma.
+    CHECK_EQUAL(clashes_in(down_d1 + "train U5 up\n  Beta Halt dep 10:04\n  Alpha arr 10:09\n"),
+                "D1 and U5 are both between Alpha and Gamma from 10:04 to 10:09\n");
+    CHECK_EQUAL(clashes_in(down_d1 + "train U6 up\n  Gamma dep 10:06\n  Beta Halt arr 10:09\n"),
+                "D1 and U6 are both between Alpha and Gamma from 10:06 to 10:09\n");
+
+    // A train that is in the section for no time at all still clashes with
+    // one that is there either side of it.
+    CHECK_EQUAL(clashes_in("train S1 down\n  Gamma dep 10:14\n  Delta arr 10:14\n" + down_d1),
+                "D1 and S1 are both between Gamma and Delta at 10:14\n");
+
+    // Several clashes come in order of when they begin, then down the line.
+    CHECK_EQUAL(clashes_in(down_d1 + "train U7 up\n  Delta dep 10:00\n  Gamma arr 10:08 dep 10:09\n"
+                                     "  Beta Halt pass 10:13\n  Alpha arr 10:18\n"
+                                     "train D7 down\n  Gamma dep 09:00\n  Delta arr 10:01\n"),
+                "D7 and U7 are both between Gamma and Delta from 10:00 to 10:01\n"
+                "D1 and U7 are both between Alpha and Gamma from 10:09 to 10:10\n");
+}
+
 void test_example_file() {
     std::ifstream in(HEADWAY_EXAMPLES_DIR "/sample-day.txt");
     CHECK(in.good());
@@ -769,6 +835,7 @@ void test_example_file() {
     CHECK(result.problems.empty());
     CHECK(result.timetable.stations.size() == 5);
     CHECK(result.timetable.trains.size() == 11);
+    CHECK(find_clashes(result.timetable).empty());
 }
 
 }  // namespace
@@ -789,6 +856,7 @@ int main() {
     test_print_parts_drop_empty_rows();
     test_wrap_words();
     test_print_wraps_labels();
+    test_clashes();
     test_example_file();
     test_pdf_writer();
     test_print_sample();

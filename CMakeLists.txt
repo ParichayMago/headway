@@ -26,6 +26,7 @@ endif()
 
 add_library(headway_core STATIC
   src/timetable.cpp
+  src/clashes.cpp
   src/table.cpp
   src/render.cpp
   src/pdf.cpp

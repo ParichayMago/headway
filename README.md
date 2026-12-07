@@ -36,6 +36,29 @@ Use `-` instead of a file name to read from standard input. If the file has
 mistakes, `headway` lists each one with its line number and prints no
 timetable.
 
+### Checking for clashes on the single line
+
+Trains can pass each other only at stations with a `loop` and at the two
+ends of the line. Between those places the line is single, with one token
+for each section, so only one train can be in a section at a time, whichever
+way it is heading. After printing the timetable (or writing the PDF),
+`headway` lists every time two trains would be in the same section at once:
+
+```
+red.txt: 2T02 and 2T01 are both between Millford and Kings Barton from 10:16 to 10:18
+1 clash found where trains would be in the same single line section at once
+```
+
+The train that enters the section first is named first. A train is in a
+section from when it leaves (or passes) the station at one end until it
+arrives at (or passes) the other. A train that starts or terminates at a
+station without a loop is in the section from when it starts or until it
+terminates. One train may leave a station into a section in the same minute
+another arrives there out of it, as when they cross at a loop.
+
+Clashes don't stop the timetable being printed, so you can see it while you
+put them right.
+
 ### Printing as a PDF
 
 ```sh
