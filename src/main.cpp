@@ -50,19 +50,17 @@ int main(int argc, char** argv) {
 
     std::ifstream file;
     if (path != "-") {
-        file.open(path);
+        file.open(path, std::ios::binary);
         if (!file) {
             std::cerr << "headway: can't open " << path << '\n';
             return 2;
         }
     }
-    std::istream& in = path == "-" ? std::cin : file;
-
-    const headway::ParseResult result = headway::parse_timetable(in);
+    const headway::ParseResult result =
+        path == "-" ? headway::parse_timetable(std::cin, "<stdin>") : headway::parse_timetable(file, path);
     if (!result.problems.empty()) {
-        const std::string name = path == "-" ? "<stdin>" : path;
         for (const auto& problem : result.problems) {
-            std::cerr << name;
+            std::cerr << problem.file;
             if (problem.line > 0) std::cerr << ':' << problem.line;
             std::cerr << ": " << problem.message << '\n';
         }

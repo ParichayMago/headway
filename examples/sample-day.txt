@@ -1,26 +1,11 @@
 # An example day on a made-up line. Copy this file and edit it for your own.
 # Anything after a # is a comment.
 
-railway Wellsbridge Valley Railway
+# The railway's name, stations and running times come from this file, which
+# is looked for in the same folder as this one.
+include wellsbridge-line.txt
+
 day Saturday 3 April 2027
-
-# Stations in order from the up end to the down end of the line. Add "loop"
-# if a station has a passing loop, and "stand" with the minutes trains
-# usually stand there.
-#        mileage   name
-station  0m 00ch   Wellsbridge
-station  2m 20ch   Ashcombe Halt          stand 1
-station  4m 40ch   Millford        loop   stand 2
-station  6m 70ch   Kings Barton    loop   stand 2
-station  9m 05ch   Highmoor
-
-# Minutes for each stretch between stations, in the order a train in that
-# direction runs over them. Down trains run from Wellsbridge towards
-# Highmoor, up trains the other way.
-running  steam    down  7 6 8 9
-running  steam    up    8 8 6 7
-running  railcar  down  6 5 7 8
-running  railcar  up    7 7 5 6
 
 # A train with running times needs only where it starts, with its time, and
 # where it terminates. Everything else is worked out. List a station in

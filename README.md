@@ -59,9 +59,10 @@ characters in station names, labels or headings print as `?`.
 
 ## The timetable file
 
-See [examples/sample-day.txt](examples/sample-day.txt) for a complete
-example. Anything after a `#` is a comment, and blank lines and indentation
-don't matter.
+See [examples/sample-day.txt](examples/sample-day.txt) and the
+[examples/wellsbridge-line.txt](examples/wellsbridge-line.txt) it includes
+for a complete example. Anything after a `#` is a comment, and blank lines
+and indentation don't matter.
 
 ```
 railway Wellsbridge Valley Railway
@@ -119,6 +120,25 @@ train 1Z90 down label Dining
 Each train's column in the printed timetable is headed by its code, the
 name of its running times (such as `steam` or `railcar`) underneath, and
 its label under that.
+
+### Keeping the line in a file of its own
+
+The railway's name, stations and running times are the same every day, so
+they can go in a file of their own that each day's file includes:
+
+```
+include wellsbridge-line.txt
+day Saturday 3 April 2027
+
+train 2T01 down steam
+  ...
+```
+
+`include` reads the named file as if its lines were written in place of the
+`include` line. The file is looked for in the same folder as the file that
+includes it. `../` goes up a folder, and a name with spaces in it can be put
+in double quotes. Included files can include others. When a problem is in an
+included file, headway gives that file's name and the line within it.
 
 ### Trains with running times worked out
 

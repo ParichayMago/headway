@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <functional>
 #include <iosfwd>
 #include <optional>
 #include <string>
@@ -64,15 +65,24 @@ struct Timetable {
 };
 
 struct Problem {
-    int line = 0;
+    std::string file;  // the file it's in, as passed to parse_timetable or written after include
+    int line = 0;      // 0 if it isn't about any one line
     std::string message;
 };
 
 struct ParseResult {
     Timetable timetable;
-    std::vector<Problem> problems;  // sorted by line; empty if the timetable is usable
+    std::vector<Problem> problems;  // in the order the lines were read; empty if the timetable is usable
 };
 
-ParseResult parse_timetable(std::istream& in);
+// Returns the contents of the file at path, or nothing if it can't be read.
+using FileReader = std::function<std::optional<std::string>(const std::string& path)>;
+std::optional<std::string> read_file(const std::string& path);
+
+// Reads a timetable from in. name is the file it came from: it is used in
+// problems, and files named by include lines are looked for relative to its
+// folder. The line numbers kept in the timetable itself count across all the
+// files read, in the order they were read.
+ParseResult parse_timetable(std::istream& in, const std::string& name = "", const FileReader& read = read_file);
 
 }  // namespace headway

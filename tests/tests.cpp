@@ -190,7 +190,7 @@ void test_problems() {
     CHECK_EQUAL(problems_with("train 1 down\n Alpha dep\n"), "8: 'dep' needs a time after it; to have times worked out, put the name of the running times "
                 "after the train's direction, e.g. train 2T01 down steam\n");
     CHECK_EQUAL(problems_with("Alpha dep 10:00\n"),
-                "7: don't understand this line; expected it to start with railway, day, station, running or train\n");
+                "7: don't understand this line; expected it to start with railway, day, include, station, running or train\n");
     CHECK_EQUAL(problems_with("day Sunday\n"), "7: day is already given on line 2\n");
     // Problems in one train don't hide problems in the next.
     CHECK_EQUAL(problems_with("train 1 down\n Alpha dep 10:00\n Beta arr 10:05\n"
@@ -455,7 +455,7 @@ void test_pdf_writer() {
 
 void test_print_sample() {
     std::ifstream in(HEADWAY_EXAMPLES_DIR "/sample-day.txt");
-    auto result = parse_timetable(in);
+    auto result = parse_timetable(in, HEADWAY_EXAMPLES_DIR "/sample-day.txt");
     CHECK(result.problems.empty());
     const pdf::Document doc = print_working_timetable(result.timetable);
     CHECK(doc.pages.size() == 1);
@@ -537,10 +537,94 @@ void test_print_long_line() {
     CHECK(counts["1"] == counts["Down trains"] && counts["Down trains"] >= 2);
 }
 
+// Parses the file called main_name, with include reading from the given files
+// instead of the disk.
+ParseResult parse_files(const std::string& main_name, const std::map<std::string, std::string>& files) {
+    const FileReader read = [&files](const std::string& path) -> std::optional<std::string> {
+        auto found = files.find(path);
+        if (found == files.end()) return std::nullopt;
+        return found->second;
+    };
+    std::istringstream in(files.at(main_name));
+    return parse_timetable(in, main_name, read);
+}
+
+std::string problems_in(const ParseResult& result) {
+    std::string text;
+    for (const auto& p : result.problems) text += p.file + ":" + std::to_string(p.line) + ": " + p.message + "\n";
+    return text;
+}
+
+const std::string line_file =
+    "railway Test Railway\n"
+    "station 0m Alpha\n"
+    "station 2m Beta Halt stand 1\n"
+    "station 4m Delta\n"
+    "running steam down 7 6\n"
+    "running steam up 8 6\n";
+
+void test_include() {
+    auto result = parse_files("days/red.txt", {{"days/red.txt", "include line.txt\nday Red\n"
+                                                                "train 1 down steam\n Alpha dep 10:00\n Delta\n"},
+                                               {"days/line.txt", line_file}});
+    CHECK_EQUAL(problems_in(result), "");
+    CHECK(result.timetable.railway == "Test Railway" && result.timetable.day == "Red");
+    CHECK(result.timetable.stations.size() == 3);
+    CHECK_EQUAL(times_of(result), "1: Alpha dep 10:00, Beta Halt arr 10:07 dep 10:08, Delta arr 10:14\n");
+
+    // Paths are relative to the including file's folder, can go up a level,
+    // and can be quoted if they have spaces in them.
+    CHECK_EQUAL(problems_in(parse_files("days/red.txt", {{"days/red.txt", "include ../shared/line.txt\n"},
+                                                         {"shared/line.txt", line_file}})),
+                "");
+    CHECK_EQUAL(problems_in(parse_files("red.txt", {{"red.txt", "include \"our  line.txt\"\n"},
+                                                    {"our line.txt", line_file}})),
+                "");
+    // Included files can include others, relative to their own folder.
+    CHECK_EQUAL(problems_in(parse_files("red.txt", {{"red.txt", "include line/main.txt\n"},
+                                                    {"line/main.txt", "include stations.txt\n"},
+                                                    {"line/stations.txt", line_file}})),
+                "");
+}
+
+void test_include_problems() {
+    // Problems give the file they're in and the line within it.
+    CHECK_EQUAL(problems_in(parse_files("days/red.txt",
+                                        {{"days/red.txt", "include line.txt\ntrain 1 down steam\n Alpha dep 10:00\n"
+                                                          " Gamma\n"},
+                                         {"days/line.txt", "station 0m Alpha\nstation 2m Beta Halt stand x\n"
+                                                           "station 4m Delta\n"}})),
+                "days/line.txt:2: 'stand' needs a number of minutes after it, e.g. stand 2\n"
+                "days/red.txt:4: there is no station called Gamma; the stations are Alpha and Delta\n");
+    CHECK_EQUAL(problems_in(parse_files("red.txt", {{"red.txt", "railway Other\ninclude line.txt\n"},
+                                                    {"line.txt", line_file}})),
+                "line.txt:1: railway is already given on line 1 of red.txt\n");
+    CHECK_EQUAL(problems_in(parse_files("red.txt", {{"red.txt", "include line.txt\nstation 1m Beta halt\n"},
+                                                    {"line.txt", line_file}})),
+                "red.txt:2: station Beta halt is already listed on line 3 of line.txt\n");
+    CHECK_EQUAL(problems_in(parse_files("days/red.txt", {{"days/red.txt", line_file + "include nothere.txt\n"}})),
+                "days/red.txt:7: can't open days/nothere.txt\n");
+    CHECK_EQUAL(problems_in(parse_files("days/red.txt", {{"days/red.txt", "include\n" + line_file}})),
+                "days/red.txt:1: include needs the name of a file after it, e.g. include wellsbridge-line.txt\n");
+    CHECK_EQUAL(problems_in(parse_files("a.txt", {{"a.txt", line_file + "include b.txt\n"},
+                                                  {"b.txt", "include ./a.txt\n"}})),
+                "b.txt:1: can't include ./a.txt here, because it is already being read and would go round in a "
+                "loop\n");
+    // A train at the end of an included file ends with it.
+    CHECK_EQUAL(problems_in(parse_files("red.txt", {{"red.txt", "include line.txt\n Delta\n"},
+                                                    {"line.txt", line_file + "train 1 down steam\n Alpha dep 10:00\n"}})),
+                "line.txt:7: train 1 needs at least the station where it starts and the one where it terminates\n"
+                "red.txt:2: don't understand this line; expected it to start with railway, day, include, station, "
+                "running or train\n");
+    // Problems not about any one line are given against the main file.
+    CHECK_EQUAL(problems_in(parse_files("red.txt", {{"red.txt", "day Red\n"}})),
+                "red.txt:0: the line needs at least two stations\n");
+}
+
 void test_example_file() {
     std::ifstream in(HEADWAY_EXAMPLES_DIR "/sample-day.txt");
     CHECK(in.good());
-    auto result = parse_timetable(in);
+    auto result = parse_timetable(in, HEADWAY_EXAMPLES_DIR "/sample-day.txt");
     for (const auto& p : result.problems) std::cerr << "sample-day.txt:" << p.line << ": " << p.message << '\n';
     CHECK(result.problems.empty());
     CHECK(result.timetable.stations.size() == 5);
@@ -558,6 +642,8 @@ int main() {
     test_worked_out_times();
     test_worked_out_problems();
     test_render_running_and_labels();
+    test_include();
+    test_include_problems();
     test_example_file();
     test_pdf_writer();
     test_print_sample();

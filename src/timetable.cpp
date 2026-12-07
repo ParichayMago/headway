@@ -3,7 +3,10 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
 #include <istream>
+#include <iterator>
 #include <map>
 #include <regex>
 #include <set>
@@ -127,26 +130,41 @@ std::string describe(const Event& e, const std::string& station, bool conditiona
 
 class Parser {
 public:
-    ParseResult run(std::istream& in) {
-        std::string raw;
-        int line_no = 0;
-        while (std::getline(in, raw)) {
-            ++line_no;
-            auto hash = raw.find('#');
-            if (hash != std::string::npos) raw.erase(hash);
-            auto words = words_of(raw);
-            if (words.empty()) continue;
-            parse_line(words, line_no);
-        }
+    explicit Parser(const FileReader& read) : read_(read) {}
+
+    ParseResult run(std::istream& in, const std::string& name) {
+        const std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+        read_source(text, name);
         check_stations();
         check_running();
         resolve_and_build_trains();
+
+        // Problems are gathered with lines numbered across all the files; give
+        // each its own file and line.
         std::stable_sort(result_.problems.begin(), result_.problems.end(),
                          [](const Problem& a, const Problem& b) { return a.line < b.line; });
+        for (Problem& p : result_.problems) {
+            if (p.line == 0) {
+                p.file = files_.front();
+            } else {
+                const SourceLine& at = lines_[static_cast<std::size_t>(p.line - 1)];
+                p.file = files_[at.file];
+                p.line = at.line;
+            }
+        }
         return std::move(result_);
     }
 
 private:
+    struct SourceLine {
+        std::size_t file;
+        int line;
+    };
+
+    const FileReader& read_;
+    std::vector<std::string> files_;     // every file read, the main one first
+    std::vector<SourceLine> lines_;      // where each line came from; line n is lines_[n - 1]
+    std::vector<std::string> reading_;   // the files being read, each included by the one before
     ParseResult result_;
     Timetable& tt_ = result_.timetable;
     bool in_train_ = false;
@@ -158,7 +176,66 @@ private:
     std::set<std::string> bad_running_;  // folded names of running times with problems
     std::set<std::size_t> missing_stand_reported_;
 
-    void problem(int line, std::string message) { result_.problems.push_back({line, std::move(message)}); }
+    void problem(int line, std::string message) { result_.problems.push_back({"", line, std::move(message)}); }
+
+    void read_source(const std::string& text, const std::string& name) {
+        const std::size_t file = files_.size();
+        files_.push_back(name);
+        reading_.push_back(std::filesystem::path(name).lexically_normal().string());
+        in_train_ = false;
+        std::istringstream in(text);
+        std::string raw;
+        int line_no = 0;
+        while (std::getline(in, raw)) {
+            lines_.push_back({file, ++line_no});
+            auto hash = raw.find('#');
+            if (hash != std::string::npos) raw.erase(hash);
+            auto words = words_of(raw);
+            if (words.empty()) continue;
+            parse_line(words, static_cast<int>(lines_.size()));
+        }
+        reading_.pop_back();
+        in_train_ = false;
+    }
+
+    // How to refer to the given line in a problem about the line `from`.
+    std::string line_ref(int line, int from) const {
+        const SourceLine& at = lines_[static_cast<std::size_t>(line - 1)];
+        std::string ref = "line " + std::to_string(at.line);
+        if (lines_[static_cast<std::size_t>(from - 1)].file != at.file) {
+            ref += " of " + (files_[at.file].empty() ? std::string("the timetable") : files_[at.file]);
+        }
+        return ref;
+    }
+
+    void parse_include(const std::vector<std::string>& words, int line) {
+        if (words.size() < 2) {
+            problem(line, "include needs the name of a file after it, e.g. include wellsbridge-line.txt");
+            return;
+        }
+        std::string target = join_words(words, 1, words.size());
+        if (target.size() >= 2 && target.front() == '"' && target.back() == '"') {
+            target = target.substr(1, target.size() - 2);
+        }
+        namespace fs = std::filesystem;
+        fs::path path(target);
+        if (path.is_relative()) {
+            const std::string& including = files_[lines_[static_cast<std::size_t>(line - 1)].file];
+            path = fs::path(including).parent_path() / path;
+        }
+        const std::string name = path.lexically_normal().string();
+        if (std::find(reading_.begin(), reading_.end(), name) != reading_.end()) {
+            problem(line, "can't include " + target +
+                              " here, because it is already being read and would go round in a loop");
+            return;
+        }
+        const std::optional<std::string> text = read_(name);
+        if (!text) {
+            problem(line, "can't open " + name);
+            return;
+        }
+        read_source(*text, name);
+    }
 
     void parse_line(const std::vector<std::string>& words, int line) {
         const std::string& keyword = words[0];
@@ -174,20 +251,24 @@ private:
         } else if (keyword == "running") {
             in_train_ = false;
             parse_running(words, line);
+        } else if (keyword == "include") {
+            in_train_ = false;
+            parse_include(words, line);
         } else if (keyword == "train") {
             parse_train(words, line);
         } else if (in_train_) {
             parse_call(words, line);
         } else {
             problem(line,
-                    "don't understand this line; expected it to start with railway, day, station, running or train");
+                    "don't understand this line; expected it to start with railway, day, include, station, running "
+                    "or train");
         }
     }
 
     void set_heading(std::string& field, int& seen_on, const char* keyword, const std::vector<std::string>& words,
                      int line) {
         if (seen_on != 0) {
-            problem(line, std::string(keyword) + " is already given on line " + std::to_string(seen_on));
+            problem(line, std::string(keyword) + " is already given on " + line_ref(seen_on, line));
             return;
         }
         if (words.size() < 2) {
@@ -231,7 +312,7 @@ private:
         station.name = join_words(words, i, end);
         for (const auto& other : tt_.stations) {
             if (fold(other.name) == fold(station.name)) {
-                problem(line, "station " + station.name + " is already listed on line " + std::to_string(other.line));
+                problem(line, "station " + station.name + " is already listed on " + line_ref(other.line, line));
                 return;
             }
         }
@@ -265,8 +346,8 @@ private:
         const bool down = words[2] == "down";
         int& seen_on = down ? found->down_line : found->up_line;
         if (seen_on != 0) {
-            problem(line, found->name + " " + words[2] + " running times are already given on line " +
-                              std::to_string(seen_on));
+            problem(line, found->name + " " + words[2] + " running times are already given on " +
+                              line_ref(seen_on, line));
             return;
         }
         seen_on = line;
@@ -299,7 +380,7 @@ private:
             if (label_at != words.end()) train.label = join_words(words, header_size + 1, words.size());
             for (const auto& other : tt_.trains) {
                 if (other.code == train.code) {
-                    problem(line, "train " + train.code + " is already used on line " + std::to_string(other.line));
+                    problem(line, "train " + train.code + " is already used on " + line_ref(other.line, line));
                     ok = false;
                     break;
                 }
@@ -671,6 +752,16 @@ std::string format_mileage(int chains) {
     return buffer;
 }
 
-ParseResult parse_timetable(std::istream& in) { return Parser().run(in); }
+std::optional<std::string> read_file(const std::string& path) {
+    std::ifstream file(path, std::ios::binary);
+    if (!file) return std::nullopt;
+    std::string text{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+    if (file.bad()) return std::nullopt;
+    return text;
+}
+
+ParseResult parse_timetable(std::istream& in, const std::string& name, const FileReader& read) {
+    return Parser(read).run(in, name);
+}
 
 }  // namespace headway
