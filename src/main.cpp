@@ -19,7 +19,8 @@ const char* const usage =
     "down trains first and then up. See README.md for the file format.\n"
     "\n"
     "Afterwards it lists any times two trains would be in the same single line\n"
-    "section at once.\n"
+    "section at once, or one would enter a section too soon after another left\n"
+    "it to have been handed the token.\n"
     "\n"
     "  --pdf OUTPUT.pdf  write the working timetable to OUTPUT.pdf on landscape A4\n"
     "                    pages instead of printing it\n";
@@ -30,7 +31,7 @@ void report_clashes(const headway::Timetable& timetable, const std::string& path
     for (const auto& clash : clashes) std::cerr << path << ": " << headway::describe_clash(timetable, clash) << '\n';
     const auto count = clashes.size();
     std::cerr << count << (count == 1 ? " clash" : " clashes")
-              << " found where trains would be in the same single line section at once\n";
+              << " found on the single line\n";
 }
 
 }  // namespace

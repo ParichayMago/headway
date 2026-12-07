@@ -254,14 +254,17 @@ private:
         } else if (keyword == "include") {
             in_train_ = false;
             parse_include(words, line);
+        } else if (keyword == "handover") {
+            in_train_ = false;
+            parse_handover(words, line);
         } else if (keyword == "train") {
             parse_train(words, line);
         } else if (in_train_) {
             parse_call(words, line);
         } else {
             problem(line,
-                    "don't understand this line; expected it to start with railway, day, include, station, running "
-                    "or train");
+                    "don't understand this line; expected it to start with railway, day, include, station, running, "
+                    "handover or train");
         }
     }
 
@@ -277,6 +280,22 @@ private:
         }
         seen_on = line;
         field = join_words(words, 1, words.size());
+    }
+
+    void parse_handover(const std::vector<std::string>& words, int line) {
+        if (tt_.handover_line != 0) {
+            problem(line, "handover is already given on " + line_ref(tt_.handover_line, line));
+            return;
+        }
+        std::optional<int> minutes = words.size() == 2 ? parse_minutes(words[1]) : std::nullopt;
+        if (!minutes) {
+            problem(line,
+                    "handover needs the minutes it takes to hand a section's token from one train to the next, "
+                    "e.g. handover 2");
+            return;
+        }
+        tt_.handover = *minutes;
+        tt_.handover_line = line;
     }
 
     void parse_station(const std::vector<std::string>& words, int line) {

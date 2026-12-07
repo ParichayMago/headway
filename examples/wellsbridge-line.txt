@@ -21,3 +21,8 @@ running  steam    down  7 6 8 9
 running  steam    up    8 8 6 7
 running  railcar  down  6 5 7 8
 running  railcar  up    7 7 5 6
+
+# Trains can pass only at stations with a loop and at the ends of the line,
+# and each section between them has one token. Minutes to hand the token
+# from a train coming out of a section to the next train going into it.
+handover 2

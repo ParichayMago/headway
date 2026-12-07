@@ -62,6 +62,8 @@ struct Timetable {
     std::vector<Station> stations;  // in down order
     std::vector<RunningTimes> running;
     std::vector<Train> trains;  // in file order
+    int handover = 2;           // minutes to hand a section's token from one train to the next
+    int handover_line = 0;      // where handover was given; 0 if it wasn't
 };
 
 struct Problem {

@@ -216,7 +216,7 @@ void test_problems() {
     CHECK_EQUAL(problems_with("train 1 down\n Alpha dep\n"), "8: 'dep' needs a time after it; to have times worked out, put the name of the running times "
                 "after the train's direction, e.g. train 2T01 down steam\n");
     CHECK_EQUAL(problems_with("Alpha dep 10:00\n"),
-                "7: don't understand this line; expected it to start with railway, day, include, station, running or train\n");
+                "7: don't understand this line; expected it to start with railway, day, include, station, running, handover or train\n");
     CHECK_EQUAL(problems_with("day Sunday\n"), "7: day is already given on line 2\n");
     // Problems in one train don't hide problems in the next.
     CHECK_EQUAL(problems_with("train 1 down\n Alpha dep 10:00\n Beta arr 10:05\n"
@@ -664,7 +664,7 @@ void test_include_problems() {
                                                     {"line.txt", line_file + "train 1 down steam\n Alpha dep 10:00\n"}})),
                 "line.txt:7: train 1 needs at least the station where it starts and the one where it terminates\n"
                 "red.txt:2: don't understand this line; expected it to start with railway, day, include, station, "
-                "running or train\n");
+                "running, handover or train\n");
     // Problems not about any one line are given against the main file.
     CHECK_EQUAL(problems_in(parse_files("red.txt", {{"red.txt", "day Red\n"}})),
                 "red.txt:0: the line needs at least two stations\n");
@@ -779,11 +779,41 @@ void test_clashes() {
         "train D1 down\n"
         "  Alpha dep 10:00\n  Beta Halt pass 10:05\n  Gamma arr 10:10 dep 10:12\n  Delta arr 10:20\n";
 
-    // Crossing at Gamma, with the up train leaving in the minute the down one arrives.
-    CHECK_EQUAL(clashes_in(down_d1 + "train U1 up\n"
-                                     "  Delta dep 09:55\n  Gamma arr 10:03 dep 10:10\n"
-                                     "  Beta Halt pass 10:15\n  Alpha arr 10:20\n"),
-                "");
+    // Crossing at Gamma. The token takes 2 minutes to hand over unless the
+    // line says otherwise, so the up train can't leave until 10:12.
+    auto crossing = [&](const std::string& up_leaves) {
+        return down_d1 + "train U1 up\n  Delta dep 09:55\n  Gamma arr 10:03 dep " + up_leaves +
+               "\n  Beta Halt pass 10:16\n  Alpha arr 10:22\n";
+    };
+    CHECK_EQUAL(clashes_in(crossing("10:12")), "");
+    CHECK_EQUAL(clashes_in(crossing("10:10")),
+                "U1 enters the section between Alpha and Gamma at 10:10, the same minute D1 leaves it, but the "
+                "token takes 2 minutes to hand over\n");
+    CHECK_EQUAL(clashes_in(crossing("10:11")),
+                "U1 enters the section between Alpha and Gamma at 10:11, only 1 minute after D1 leaves it at 10:10, "
+                "but the token takes 2 minutes to hand over\n");
+    CHECK_EQUAL(clashes_in("handover 0\n" + crossing("10:10")), "");
+    CHECK_EQUAL(clashes_in("handover 5\n" + crossing("10:12")),
+                "U1 enters the section between Alpha and Gamma at 10:12, only 2 minutes after D1 leaves it at 10:10, "
+                "but the token takes 5 minutes to hand over\n");
+    CHECK_EQUAL(clashes_in("handover 1\n" + crossing("10:10")),
+                "U1 enters the section between Alpha and Gamma at 10:10, the same minute D1 leaves it, but the "
+                "token takes 1 minute to hand over\n");
+    // The same goes for a train following another in the same direction,
+    // which takes the token after the one ahead has come out at the far end.
+    CHECK_EQUAL(clashes_in(down_d1 + "train D8 down\n  Alpha dep 10:11\n  Beta Halt pass 10:16\n  Gamma arr 10:21\n"),
+                "D8 enters the section between Alpha and Gamma at 10:11, only 1 minute after D1 leaves it at 10:10, "
+                "but the token takes 2 minutes to hand over\n");
+    CHECK_EQUAL(problems_with("handover 2\nhandover 3\nhandover\nhandover two\nhandover 2 minutes\n"),
+                "8: handover is already given on line 7\n"
+                "9: handover is already given on line 7\n"
+                "10: handover is already given on line 7\n"
+                "11: handover is already given on line 7\n");
+    CHECK_EQUAL(problems_with("handover two\nhandover\n"),
+                "7: handover needs the minutes it takes to hand a section's token from one train to the next, "
+                "e.g. handover 2\n"
+                "8: handover needs the minutes it takes to hand a section's token from one train to the next, "
+                "e.g. handover 2\n");
 
     // Meeting head on between Alpha and Gamma.
     CHECK_EQUAL(clashes_in(down_d1 + "train U2 up\n"

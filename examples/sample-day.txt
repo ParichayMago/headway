@@ -22,7 +22,7 @@ train 5T00 down steam label ECS
 
 train 2T01 down steam
   Wellsbridge     dep 10:00
-  Millford        dep 10:18        # waits to cross 2T02
+  Millford        dep 10:20        # waits to cross 2T02
   Highmoor
 
 train 2T02 up steam
@@ -31,7 +31,7 @@ train 2T02 up steam
 
 train 2T03 down steam
   Wellsbridge     dep 11:00
-  Millford        stand 4          # waits to cross 2T04
+  Millford        stand 6          # waits to cross 2T04
   Highmoor
 
 train 2T04 up steam

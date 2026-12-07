@@ -72,34 +72,54 @@ std::vector<Clash> find_clashes(const Timetable& timetable) {
             const Occupation* a = &occupations[i];
             const Occupation* b = &occupations[j];
             if (a->section != b->section || a->train == b->train) continue;
+            Clash clash;
             // A train that is only in the section for an instant, as when
             // typed-out times have it pass the next station the minute it
             // leaves, still clashes with one that is there either side of it.
-            if (!(a->enter < b->leave && b->enter < a->leave)) continue;
-            if (std::tie(b->enter, b->train) < std::tie(a->enter, a->train)) std::swap(a, b);
-            Clash clash;
+            if (a->enter < b->leave && b->enter < a->leave) {
+                if (std::tie(b->enter, b->train) < std::tie(a->enter, a->train)) std::swap(a, b);
+                clash.kind = Clash::Kind::Together;
+                clash.from = std::max(a->enter, b->enter);
+                clash.to = std::min(a->leave, b->leave);
+            } else {
+                if (a->leave > b->enter) std::swap(a, b);
+                if (b->enter - a->leave >= timetable.handover) continue;
+                clash.kind = Clash::Kind::TooSoonAfter;
+                clash.from = a->leave;
+                clash.to = b->enter;
+            }
             clash.first = a->train;
             clash.second = b->train;
             clash.from_station = places[a->section];
             clash.to_station = places[a->section + 1];
-            clash.from = std::max(a->enter, b->enter);
-            clash.to = std::min(a->leave, b->leave);
             clashes.push_back(clash);
         }
     }
-    std::sort(clashes.begin(), clashes.end(), [](const Clash& a, const Clash& b) {
-        return std::tie(a.from, a.from_station, a.to, a.first, a.second) <
-               std::tie(b.from, b.from_station, b.to, b.first, b.second);
+    auto entered = [](const Clash& c) { return c.kind == Clash::Kind::Together ? c.from : c.to; };
+    std::sort(clashes.begin(), clashes.end(), [&](const Clash& a, const Clash& b) {
+        return std::make_tuple(entered(a), a.from_station, a.from, a.first, a.second) <
+               std::make_tuple(entered(b), b.from_station, b.from, b.first, b.second);
     });
     return clashes;
 }
 
 std::string describe_clash(const Timetable& timetable, const Clash& clash) {
-    std::string text = timetable.trains[clash.first].code + " and " + timetable.trains[clash.second].code +
-                       " are both between " + timetable.stations[clash.from_station].name + " and " +
-                       timetable.stations[clash.to_station].name;
-    if (clash.from == clash.to) return text + " at " + format_time(clash.from);
-    return text + " from " + format_time(clash.from) + " to " + format_time(clash.to);
+    const std::string& first = timetable.trains[clash.first].code;
+    const std::string& second = timetable.trains[clash.second].code;
+    const std::string section =
+        timetable.stations[clash.from_station].name + " and " + timetable.stations[clash.to_station].name;
+    if (clash.kind == Clash::Kind::Together) {
+        const std::string text = first + " and " + second + " are both between " + section;
+        if (clash.from == clash.to) return text + " at " + format_time(clash.from);
+        return text + " from " + format_time(clash.from) + " to " + format_time(clash.to);
+    }
+    const int gap = clash.to - clash.from;
+    const std::string after = gap == 0 ? "the same minute " + first + " leaves it"
+                                       : "only " + std::to_string(gap) + (gap == 1 ? " minute" : " minutes") +
+                                             " after " + first + " leaves it at " + format_time(clash.from);
+    return second + " enters the section between " + section + " at " + format_time(clash.to) + ", " + after +
+           ", but the token takes " + std::to_string(timetable.handover) +
+           (timetable.handover == 1 ? " minute" : " minutes") + " to hand over";
 }
 
 }  // namespace headway

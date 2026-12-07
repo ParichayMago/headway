@@ -41,20 +41,26 @@ timetable.
 Trains can pass each other only at stations with a `loop` and at the two
 ends of the line. Between those places the line is single, with one token
 for each section, so only one train can be in a section at a time, whichever
-way it is heading. After printing the timetable (or writing the PDF),
-`headway` lists every time two trains would be in the same section at once:
+way it is heading. The token also takes time to hand over from the train
+coming out of a section to the next one going in: 2 minutes, unless the file
+gives another figure with `handover`. After printing the timetable (or
+writing the PDF), `headway` lists every time two trains would be in the same
+section at once, or one would go into a section too soon after another came
+out of it:
 
 ```
 red.txt: 2T02 and 2T01 are both between Millford and Kings Barton from 10:16 to 10:18
-1 clash found where trains would be in the same single line section at once
+red.txt: 2T03 enters the section between Millford and Kings Barton at 11:18, the same minute 2T04 leaves it, but the token takes 2 minutes to hand over
+2 clashes found on the single line
 ```
 
-The train that enters the section first is named first. A train is in a
+The train that is in the section first is named first. A train is in a
 section from when it leaves (or passes) the station at one end until it
 arrives at (or passes) the other. A train that starts or terminates at a
 station without a loop is in the section from when it starts or until it
-terminates. One train may leave a station into a section in the same minute
-another arrives there out of it, as when they cross at a loop.
+terminates. The handover time applies whichever end of the section each
+train uses, so it also keeps a train back from following another into a
+section too closely.
 
 Clashes don't stop the timetable being printed, so you can see it while you
 put them right.
@@ -101,9 +107,11 @@ station  9m 05ch   Highmoor
 running  steam    down  7 6 8 9
 running  steam    up    8 8 6 7
 
+handover 2
+
 train 2T01 down steam
   Wellsbridge     dep 10:00
-  Millford        dep 10:18        # waits to cross 2T02
+  Millford        dep 10:20        # waits to cross 2T02
   Highmoor
 
 train 5T00 down steam label ECS
@@ -134,6 +142,10 @@ train 1Z90 down label Dining
   that direction runs over them, so the up times start from the down end of
   the line. Times run from leaving one station to arriving at the next, and a
   train that passes a station without stopping takes the same time.
+- `handover` gives the minutes it takes to hand a section's token from a
+  train coming out of the section to the next train going into it. It is
+  optional, and is 2 if it isn't given. See
+  [Checking for clashes on the single line](#checking-for-clashes-on-the-single-line).
 - `train` gives the train's code and whether it runs `down` (from the first
   station towards the last) or `up`. Next comes the name of its running
   times, if it has them, then `label` and a short label of your own if you
