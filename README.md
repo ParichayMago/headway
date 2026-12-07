@@ -93,6 +93,28 @@ one going on the same way needs no turnround, but is still listed if it
 leaves before the train forming it arrives. Like clashes, these don't stop
 the timetable being printed.
 
+### Checking platforms
+
+Give a station's number of platforms with `platforms` on its station line,
+as in `station 9m 05ch Highmoor platforms 1`. A station without it has 2
+if it has a loop and 1 if not. After printing the timetable (or writing the
+PDF), `headway` lists every time more trains are standing at a station than
+it has platforms, with the trains and the times:
+
+```
+red.txt: Highmoor has 1 platform, but 1R01 (forming 1R02) and 2T09 are standing there at 13:36
+1 time when more trains are standing at a station than it has platforms
+```
+
+A train stands at a station from when it arrives until it leaves, counting
+both minutes, so a train leaving in the minute another arrives is there
+with it. A train that terminates and `forms` another stands there until
+that train leaves, and is shown with the train it forms. A train that
+terminates without `forms`, or starts without being formed by another, is
+taken to go to or come from a siding, so it is only counted for the minute
+it arrives or leaves. Trains passing without stopping aren't counted. Like
+clashes, these don't stop the timetable being printed.
+
 ### Printing as a PDF
 
 ```sh
@@ -126,7 +148,7 @@ and indentation don't matter.
 railway Wellsbridge Valley Railway
 day Saturday 3 April 2027
 
-station  0m 00ch   Wellsbridge
+station  0m 00ch   Wellsbridge                    platforms 2
 station  2m 20ch   Ashcombe Halt          stand 1
 station  4m 40ch   Millford        loop   stand 2
 station  6m 70ch   Kings Barton    loop   stand 2
@@ -161,8 +183,9 @@ train 1Z90 down label Dining
 - `railway` and `day` give the headings printed at the top. Both are optional.
 - `station` gives a mileage in miles and chains (`4m 40ch`, `4m40ch` or just
   `9m`), then the station's name. Put `loop` at the end if it has a passing
-  loop, and `stand` with a number of minutes for how long trains usually
-  stand there. List the stations in order from the up end of the line to the
+  loop, `stand` with a number of minutes for how long trains usually
+  stand there, and `platforms` with how many trains can stand there at once
+  (2 at a station with a loop and 1 at any other if it isn't given). List the stations in order from the up end of the line to the
   down end. The mileages must keep going up, or keep going down, along the
   list.
 - `running` gives a name for a set of running times, such as `steam` or

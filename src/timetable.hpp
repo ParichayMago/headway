@@ -24,6 +24,7 @@ struct Station {
     int chains = 0;
     bool loop = false;
     std::optional<int> stand;  // usual minutes a train stands here
+    int platforms = 1;         // as given, or 2 with a loop and 1 without
     int line = 0;
 };
 

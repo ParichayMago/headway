@@ -5,14 +5,15 @@
 railway Wellsbridge Valley Railway
 
 # Stations in order from the up end to the down end of the line. Add "loop"
-# if a station has a passing loop, and "stand" with the minutes trains
-# usually stand there.
+# if a station has a passing loop, "stand" with the minutes trains usually
+# stand there, and "platforms" with how many trains can stand there at once.
+# Without "platforms", a station with a loop has 2 and any other has 1.
 #        mileage   name
-station  0m 00ch   Wellsbridge
+station  0m 00ch   Wellsbridge                    platforms 2
 station  2m 20ch   Ashcombe Halt          stand 1
 station  4m 40ch   Millford        loop   stand 2
 station  6m 70ch   Kings Barton    loop   stand 2
-station  9m 05ch   Highmoor
+station  9m 05ch   Highmoor                       platforms 1
 
 # Minutes for each stretch between stations, in the order a train in that
 # direction runs over them. Down trains run from Wellsbridge towards

@@ -1,5 +1,6 @@
 #include "clashes.hpp"
 #include "pdf.hpp"
+#include "platforms.hpp"
 #include "print.hpp"
 #include "render.hpp"
 #include "table.hpp"
@@ -90,6 +91,7 @@ void test_stations() {
     CHECK(s[1].name == "Beta Halt" && s[1].chains == 120 && !s[1].loop);
     CHECK(s[2].name == "Gamma" && s[2].chains == 245 && s[2].loop);
     CHECK(s[3].name == "Delta" && s[3].chains == 400);
+    CHECK(s[0].platforms == 1 && s[1].platforms == 1 && s[2].platforms == 2 && s[3].platforms == 1);
     CHECK(result.timetable.railway == "Test Railway");
     CHECK(result.timetable.day == "Saturday");
 
@@ -99,6 +101,17 @@ void test_stations() {
     CHECK(parse("station 0m A\nstation 5m B\nstation 2m C\n").problems.size() == 1);
     CHECK(parse("station 0m A\nstation 5m a\n").problems.size() == 2);  // duplicate, then too few stations
     CHECK(parse("station 0m A\n").problems.size() == 1);
+
+    auto platforms = parse("station 0m A platforms 3\nstation 1m B platforms 1 loop stand 2\nstation 2m C\n");
+    CHECK(platforms.problems.empty());
+    if (platforms.problems.empty()) {
+        const auto& p = platforms.timetable.stations;
+        CHECK(p[0].name == "A" && p[0].platforms == 3);
+        CHECK(p[1].name == "B" && p[1].platforms == 1 && p[1].loop && p[1].stand == 2);
+    }
+    CHECK_EQUAL(problems_with("station 6m Epsilon platforms 0\nstation 7m Zeta platforms two\n"),
+                "7: 'platforms' needs the number of platforms after it, e.g. platforms 2\n"
+                "8: 'platforms' needs the number of platforms after it, e.g. platforms 2\n");
 }
 
 void test_render() {
@@ -961,6 +974,59 @@ void test_turnrounds() {
                 "other way as another train\n");
 }
 
+// Parses the line plus the given trains and describes the times there are
+// too many trains at a station, or the problems, one per line.
+std::string crowding_in(const std::string& line, const std::string& trains) {
+    auto result = parse(line + trains);
+    std::string text;
+    for (const auto& p : result.problems) text += std::to_string(p.line) + ": " + p.message + "\n";
+    if (!result.problems.empty()) return text;
+    for (const Crowding& c : find_crowded_platforms(result.timetable)) {
+        text += describe_crowding(result.timetable, c) + "\n";
+    }
+    return text;
+}
+
+void test_platforms() {
+    // Without platforms given, Gamma has a loop and so 2, and the others 1.
+    // A relief railcar arrives at Delta at 12:53 and stands there until it
+    // goes back at 13:40, but train 9 arrives at 13:36.
+    const std::string relief = "train R1 down railcar\n  Alpha dep 12:35\n  Beta Halt pass\n  Gamma pass\n"
+                               "  Delta forms R2\n"
+                               "train R2 up railcar\n  Delta dep 13:40\n  Alpha\n"
+                               "train 9 down steam\n  Alpha dep 13:15\n  Beta Halt pass\n  Gamma pass\n  Delta";
+    CHECK_EQUAL(crowding_in(turnround_line, relief + "\n"),
+                "Delta has 1 platform, but R1 (forming R2) and 9 are standing there at 13:36\n");
+    CHECK_EQUAL(crowding_in(turnround_line, relief + " forms 10\ntrain 10 up steam\n  Delta dep 13:50\n  Alpha\n"),
+                "Delta has 1 platform, but R1 (forming R2) and 9 (forming 10) are standing there from 13:36 to "
+                "13:40\n");
+    std::string two_platforms = turnround_line;
+    two_platforms.replace(two_platforms.find("station 6m Delta"), 16, "station 6m Delta platforms 2");
+    CHECK_EQUAL(crowding_in(two_platforms, relief + "\n"), "");
+    // Without forms, nothing says the railcar is still there.
+    std::string unlinked = relief;
+    unlinked.replace(unlinked.find("Delta forms R2"), 14, "Delta");
+    CHECK_EQUAL(crowding_in(turnround_line, unlinked + "\n"), "");
+
+    // Two trains can stand at Gamma, but not three. A train passing isn't
+    // standing there.
+    const std::string crossing = "train G1 down\n  Alpha dep 10:00\n  Beta Halt pass 10:05\n"
+                                 "  Gamma arr 10:10 dep 10:30\n  Delta arr 10:40\n"
+                                 "train G2 up\n  Delta dep 10:00\n  Gamma arr 10:10 dep 10:20\n"
+                                 "  Beta Halt pass 10:25\n  Alpha arr 10:30\n";
+    CHECK_EQUAL(crowding_in(line_text, crossing), "");
+    CHECK_EQUAL(crowding_in(line_text, crossing + "train G3 down\n  Gamma dep 10:15\n  Delta arr 10:25\n"),
+                "Gamma has 2 platforms, but G1, G2 and G3 are standing there at 10:15\n");
+    CHECK_EQUAL(crowding_in(line_text, crossing + "train P3 down\n  Alpha dep 10:05\n  Beta Halt pass 10:10\n"
+                                                  "  Gamma pass 10:15\n  Delta arr 10:25\n"),
+                "");
+
+    // A train leaving in the minute another arrives is still there with it.
+    CHECK_EQUAL(crowding_in(line_text, "train E1 down\n  Gamma dep 10:00\n  Delta arr 10:10\n"
+                                       "train E2 up\n  Delta dep 10:10\n  Gamma arr 10:20\n"),
+                "Delta has 1 platform, but E1 and E2 are standing there at 10:10\n");
+}
+
 void test_example_file() {
     std::ifstream in(HEADWAY_EXAMPLES_DIR "/sample-day.txt");
     CHECK(in.good());
@@ -970,6 +1036,8 @@ void test_example_file() {
     CHECK(result.timetable.stations.size() == 5);
     CHECK(result.timetable.trains.size() == 11);
     CHECK(find_clashes(result.timetable).empty());
+    CHECK(find_short_turnrounds(result.timetable).empty());
+    CHECK(find_crowded_platforms(result.timetable).empty());
 }
 
 }  // namespace
@@ -992,6 +1060,7 @@ int main() {
     test_print_wraps_labels();
     test_clashes();
     test_turnrounds();
+    test_platforms();
     test_example_file();
     test_pdf_writer();
     test_print_sample();

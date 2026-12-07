@@ -1,5 +1,6 @@
 #include "clashes.hpp"
 #include "pdf.hpp"
+#include "platforms.hpp"
 #include "print.hpp"
 #include "render.hpp"
 #include "timetable.hpp"
@@ -22,7 +23,8 @@ const char* const usage =
     "Afterwards it lists any times two trains would be in the same single line\n"
     "section at once, or one would enter a section too soon after another left\n"
     "it to have been handed the token, and any train that leaves too soon after\n"
-    "the train forming it arrives.\n"
+    "the train forming it arrives, and any time more trains are standing at a\n"
+    "station than it has platforms.\n"
     "\n"
     "  --pdf OUTPUT.pdf  write the working timetable to OUTPUT.pdf on landscape A4\n"
     "                    pages instead of printing it\n";
@@ -39,6 +41,15 @@ void report_warnings(const headway::Timetable& timetable, const std::string& pat
         std::cerr << count
                   << (count == 1 ? " train leaves too soon after the train forming it arrives\n"
                                  : " trains leave too soon after the trains forming them arrive\n");
+    }
+    const std::vector<headway::Crowding> crowdings = headway::find_crowded_platforms(timetable);
+    for (const auto& crowding : crowdings) {
+        std::cerr << path << ": " << headway::describe_crowding(timetable, crowding) << '\n';
+    }
+    if (!crowdings.empty()) {
+        const auto count = crowdings.size();
+        std::cerr << count << (count == 1 ? " time" : " times")
+                  << " when more trains are standing at a station than it has platforms\n";
     }
     const std::vector<headway::Clash> clashes = headway::find_clashes(timetable);
     for (const auto& clash : clashes) std::cerr << path << ": " << headway::describe_clash(timetable, clash) << '\n';

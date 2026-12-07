@@ -333,8 +333,16 @@ private:
         station.chains = *chains;
         station.line = line;
         std::size_t end = words.size();
+        std::optional<int> platforms;
         while (end > i) {
-            if (words[end - 1] == "loop" && !station.loop) {
+            if (end - i >= 2 && words[end - 2] == "platforms" && !platforms) {
+                platforms = parse_minutes(words[end - 1]);
+                if (!platforms || *platforms == 0) {
+                    problem(line, "'platforms' needs the number of platforms after it, e.g. platforms 2");
+                    return;
+                }
+                end -= 2;
+            } else if (words[end - 1] == "loop" && !station.loop) {
                 station.loop = true;
                 end -= 1;
             } else if (end - i >= 2 && words[end - 2] == "stand" && !station.stand) {
@@ -353,6 +361,7 @@ private:
             return;
         }
         station.name = join_words(words, i, end);
+        station.platforms = platforms ? *platforms : station.loop ? 2 : 1;
         for (const auto& other : tt_.stations) {
             if (fold(other.name) == fold(station.name)) {
                 problem(line, "station " + station.name + " is already listed on " + line_ref(other.line, line));
