@@ -37,6 +37,8 @@ struct RunningTimes {
     std::vector<int> up;
     int down_line = 0;
     int up_line = 0;
+    std::optional<int> turnround;  // minutes for a train to be ready to go back the other way
+    int turnround_line = 0;
 };
 
 struct Call {
@@ -54,6 +56,8 @@ struct Train {
     std::string label;        // the timetabler's own note for the column, such as ECS
     std::vector<Call> calls;  // every station from start to finish, with all times filled in
     int line = 0;
+    std::optional<std::size_t> forms;  // index into Timetable::trains of the train it goes on to work
+    int forms_line = 0;
 };
 
 struct Timetable {

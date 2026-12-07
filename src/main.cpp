@@ -3,6 +3,7 @@
 #include "print.hpp"
 #include "render.hpp"
 #include "timetable.hpp"
+#include "turnrounds.hpp"
 
 #include <fstream>
 #include <iostream>
@@ -20,18 +21,31 @@ const char* const usage =
     "\n"
     "Afterwards it lists any times two trains would be in the same single line\n"
     "section at once, or one would enter a section too soon after another left\n"
-    "it to have been handed the token.\n"
+    "it to have been handed the token, and any train that leaves too soon after\n"
+    "the train forming it arrives.\n"
     "\n"
     "  --pdf OUTPUT.pdf  write the working timetable to OUTPUT.pdf on landscape A4\n"
     "                    pages instead of printing it\n";
 
-void report_clashes(const headway::Timetable& timetable, const std::string& path) {
+// Things that would stop the day being worked as planned, though the
+// timetable can still be printed.
+void report_warnings(const headway::Timetable& timetable, const std::string& path) {
+    const std::vector<headway::ShortTurnround> turnrounds = headway::find_short_turnrounds(timetable);
+    for (const auto& turnround : turnrounds) {
+        std::cerr << path << ": " << headway::describe_turnround(timetable, turnround) << '\n';
+    }
+    if (!turnrounds.empty()) {
+        const auto count = turnrounds.size();
+        std::cerr << count
+                  << (count == 1 ? " train leaves too soon after the train forming it arrives\n"
+                                 : " trains leave too soon after the trains forming them arrive\n");
+    }
     const std::vector<headway::Clash> clashes = headway::find_clashes(timetable);
-    if (clashes.empty()) return;
     for (const auto& clash : clashes) std::cerr << path << ": " << headway::describe_clash(timetable, clash) << '\n';
-    const auto count = clashes.size();
-    std::cerr << count << (count == 1 ? " clash" : " clashes")
-              << " found on the single line\n";
+    if (!clashes.empty()) {
+        const auto count = clashes.size();
+        std::cerr << count << (count == 1 ? " clash" : " clashes") << " found on the single line\n";
+    }
 }
 
 }  // namespace
@@ -87,7 +101,7 @@ int main(int argc, char** argv) {
     const std::string name = path == "-" ? "<stdin>" : path;
     if (pdf_path.empty()) {
         std::cout << headway::render_working_timetable(result.timetable) << std::flush;
-        report_clashes(result.timetable, name);
+        report_warnings(result.timetable, name);
         return 0;
     }
 
@@ -101,6 +115,6 @@ int main(int argc, char** argv) {
     }
     const auto pages = document.pages.size();
     std::cout << "Wrote " << pdf_path << " (" << pages << (pages == 1 ? " page" : " pages") << ")\n" << std::flush;
-    report_clashes(result.timetable, name);
+    report_warnings(result.timetable, name);
     return 0;
 }

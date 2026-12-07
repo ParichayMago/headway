@@ -12,22 +12,24 @@ day Saturday 3 April 2027
 # between only to change what happens there: a dep time or a longer stand
 # when it waits to cross, or pass if it runs through without stopping.
 # "label" adds a short label of your own under the train's number.
+# "forms" on the line where a train terminates gives the train it goes on to
+# work, so headway can check it has time to turn round.
 
 train 5T00 down steam label ECS
   Wellsbridge     dep 08:40
   Ashcombe Halt   pass
   Millford        pass
   Kings Barton    pass
-  Highmoor
+  Highmoor        forms 2T02
 
 train 2T01 down steam
   Wellsbridge     dep 10:00
   Millford        dep 10:20        # waits to cross 2T02
-  Highmoor
+  Highmoor        forms 2T04
 
 train 2T02 up steam
   Highmoor        dep 10:00
-  Wellsbridge
+  Wellsbridge     forms 2T03
 
 train 2T03 down steam
   Wellsbridge     dep 11:00
@@ -36,12 +38,12 @@ train 2T03 down steam
 
 train 2T04 up steam
   Highmoor        dep 11:00
-  Wellsbridge
+  Wellsbridge     forms 2T07
 
 train 1T05 down railcar
   Wellsbridge     dep 12:00
   Ashcombe Halt   pass
-  Highmoor
+  Highmoor        forms 1T06
 
 train 1T06 up railcar
   Highmoor        dep 12:45
@@ -50,11 +52,11 @@ train 1T06 up railcar
 # A short working that turns back at Millford.
 train 2T07 down steam
   Wellsbridge     dep 13:30
-  Millford
+  Millford        forms 2T08
 
 train 2T08 up steam
   Millford        dep 14:00
-  Wellsbridge
+  Wellsbridge     forms 1Z90
 
 # Specials can be typed out in full: give every station a time, using dep
 # where the train starts, arr where it terminates, arr and dep where it
@@ -67,7 +69,7 @@ train 1Z90 down steam label Dining
   Ashcombe Halt   pass 14:38
   Millford        arr 14:46  dep 14:48
   Kings Barton    pass 14:57
-  Highmoor        arr 15:08
+  Highmoor        arr 15:08  forms 1Z91
 
 train 1Z91 up steam label Dining
   Highmoor        dep 15:30

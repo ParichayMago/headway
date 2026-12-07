@@ -49,13 +49,19 @@ std::vector<Clash> find_clashes(const Timetable& timetable) {
 
     std::vector<Occupation> occupations;
     for (std::size_t t = 0; t < timetable.trains.size(); ++t) {
-        const std::vector<Call>& calls = timetable.trains[t].calls;
+        const Train& train = timetable.trains[t];
+        const std::vector<Call>& calls = train.calls;
         std::optional<Occupation> in;
         for (std::size_t i = 0; i < calls.size(); ++i) {
             const Call& call = calls[i];
             const bool last = i + 1 == calls.size();
             if (in && (is_place(call.station) || last)) {
                 in->leave = reaches(call);
+                // Terminating between passing places, it stays in the section
+                // until it goes on as the train it forms.
+                if (last && !is_place(call.station) && train.forms) {
+                    in->leave = std::max(in->leave, leaves(timetable.trains[*train.forms].calls.front()));
+                }
                 occupations.push_back(*in);
                 in.reset();
             }
@@ -72,6 +78,9 @@ std::vector<Clash> find_clashes(const Timetable& timetable) {
             const Occupation* a = &occupations[i];
             const Occupation* b = &occupations[j];
             if (a->section != b->section || a->train == b->train) continue;
+            const Train& ta = timetable.trains[a->train];
+            const Train& tb = timetable.trains[b->train];
+            if (ta.forms == b->train || tb.forms == a->train) continue;
             Clash clash;
             // A train that is only in the section for an instant, as when
             // typed-out times have it pass the next station the minute it

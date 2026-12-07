@@ -22,6 +22,12 @@ running  steam    up    8 8 6 7
 running  railcar  down  6 5 7 8
 running  railcar  up    7 7 5 6
 
+# Minutes a train needs where it terminates before it can go back the other
+# way as the train it forms: steam to run round its coaches, the railcar to
+# change ends.
+turnround  steam    10
+turnround  railcar  4
+
 # Trains can pass only at stations with a loop and at the ends of the line,
 # and each section between them has one token. Minutes to hand the token
 # from a train coming out of a section to the next train going into it.

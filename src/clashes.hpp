@@ -14,7 +14,9 @@ namespace headway {
 // heading, and the token takes Timetable::handover minutes to pass from one
 // train to the next. A train is in a section from when it leaves the station
 // at one end (or where it starts, if that is in the section) until it reaches
-// the other end (or where it terminates).
+// the other end (or where it terminates, or, if it forms another train
+// there, until that train leaves). A train and the one it forms are never
+// counted as clashing with each other.
 struct Clash {
     enum class Kind {
         Together,      // both trains are in the section from `from` to `to`

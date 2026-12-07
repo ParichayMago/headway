@@ -4,6 +4,7 @@
 #include "render.hpp"
 #include "table.hpp"
 #include "timetable.hpp"
+#include "turnrounds.hpp"
 
 #include <cctype>
 #include <cmath>
@@ -216,7 +217,7 @@ void test_problems() {
     CHECK_EQUAL(problems_with("train 1 down\n Alpha dep\n"), "8: 'dep' needs a time after it; to have times worked out, put the name of the running times "
                 "after the train's direction, e.g. train 2T01 down steam\n");
     CHECK_EQUAL(problems_with("Alpha dep 10:00\n"),
-                "7: don't understand this line; expected it to start with railway, day, include, station, running, handover or train\n");
+                "7: don't understand this line; expected it to start with railway, day, include, station, running, handover, turnround or train\n");
     CHECK_EQUAL(problems_with("day Sunday\n"), "7: day is already given on line 2\n");
     // Problems in one train don't hide problems in the next.
     CHECK_EQUAL(problems_with("train 1 down\n Alpha dep 10:00\n Beta arr 10:05\n"
@@ -664,7 +665,7 @@ void test_include_problems() {
                                                     {"line.txt", line_file + "train 1 down steam\n Alpha dep 10:00\n"}})),
                 "line.txt:7: train 1 needs at least the station where it starts and the one where it terminates\n"
                 "red.txt:2: don't understand this line; expected it to start with railway, day, include, station, "
-                "running, handover or train\n");
+                "running, handover, turnround or train\n");
     // Problems not about any one line are given against the main file.
     CHECK_EQUAL(problems_in(parse_files("red.txt", {{"red.txt", "day Red\n"}})),
                 "red.txt:0: the line needs at least two stations\n");
@@ -855,6 +856,109 @@ void test_clashes() {
                                      "train D7 down\n  Gamma dep 09:00\n  Delta arr 10:01\n"),
                 "D7 and U7 are both between Gamma and Delta from 10:00 to 10:01\n"
                 "D1 and U7 are both between Alpha and Gamma from 10:09 to 10:10\n");
+
+    // A train terminating at Beta Halt stays in the section until it goes
+    // back as the train it forms, and the two don't clash with each other.
+    const std::string halt_turn = "train T1 down\n  Alpha dep 10:00\n  Beta Halt arr 10:05 forms T2\n"
+                                  "train T2 up\n  Beta Halt dep 10:20\n  Alpha arr 10:25\n"
+                                  "train T3 up\n  Gamma dep 10:10\n  Beta Halt pass 10:13\n  Alpha arr 10:16\n";
+    CHECK_EQUAL(clashes_in(halt_turn), "T1 and T3 are both between Alpha and Gamma from 10:10 to 10:16\n");
+    std::string unlinked = halt_turn;
+    unlinked.replace(unlinked.find(" forms T2"), 9, "");
+    CHECK_EQUAL(clashes_in(unlinked), "");
+}
+
+const std::string turnround_line = timed_line + "running railcar up 6 5 7\nturnround steam 10\nturnround railcar 4\n";
+
+// Parses turnround_line plus the given trains and describes the trains that
+// leave too soon, or the problems, one per line.
+std::string turnrounds_in(const std::string& trains) {
+    auto result = parse(turnround_line + trains);
+    std::string text;
+    for (const auto& p : result.problems) text += std::to_string(p.line) + ": " + p.message + "\n";
+    if (!result.problems.empty()) return text;
+    for (const ShortTurnround& t : find_short_turnrounds(result.timetable)) {
+        text += describe_turnround(result.timetable, t) + "\n";
+    }
+    return text;
+}
+
+void test_turnrounds() {
+    // The railcar arrives at Delta at 09:48 and needs 4 minutes to change ends.
+    auto railcar = [](const std::string& leaves) {
+        return "train 1 down railcar\n  Alpha dep 09:30\n  Beta Halt pass\n  Gamma pass\n  Delta forms 2\n"
+               "train 2 up railcar\n  Delta dep " + leaves + "\n  Alpha\n";
+    };
+    CHECK_EQUAL(turnrounds_in(railcar("09:52")), "");
+    CHECK_EQUAL(turnrounds_in(railcar("09:50")),
+                "2 leaves Delta at 09:50, only 2 minutes after 1 arrives there at 09:48 to form it, but railcar "
+                "trains take 4 minutes to turn round\n");
+    CHECK_EQUAL(turnrounds_in(railcar("09:48")),
+                "2 leaves Delta at 09:48, the same minute 1 arrives there to form it, but railcar trains take 4 "
+                "minutes to turn round\n");
+    CHECK_EQUAL(turnrounds_in(railcar("09:40")), "2 leaves Delta at 09:40, before 1 arrives there at 09:48 to form it\n");
+
+    // A steam train arriving at 09:21 needs 10 minutes to run round, whether
+    // or not the train it forms has running times of its own.
+    auto steam = [](const std::string& leaves) {
+        return "train S1 down steam\n  Alpha dep 09:00\n  Beta Halt pass\n  Gamma pass\n  Delta forms S2\n"
+               "train S2 up\n  Delta dep " + leaves + "\n  Gamma pass 09:45\n  Beta Halt pass 09:50\n"
+               "  Alpha arr 09:55\n";
+    };
+    CHECK_EQUAL(turnrounds_in(steam("09:31")), "");
+    CHECK_EQUAL(turnrounds_in(steam("09:30")),
+                "S2 leaves Delta at 09:30, only 9 minutes after S1 arrives there at 09:21 to form it, but steam "
+                "trains take 10 minutes to turn round\n");
+
+    // Going on the same way needs no turnround, only for the train to be there.
+    auto onward = [](const std::string& leaves) {
+        return "train B1 down steam\n  Alpha dep 10:00\n  Beta Halt pass\n  Gamma arr 10:13 forms B2\n"
+               "train B2 down steam\n  Gamma dep " + leaves + "\n  Delta\n";
+    };
+    CHECK_EQUAL(turnrounds_in(onward("10:13")), "");
+    CHECK_EQUAL(turnrounds_in(onward("10:12")), "B2 leaves Gamma at 10:12, before B1 arrives there at 10:13 to form it\n");
+
+    // Neither train has running times, so there is no turnround to allow.
+    CHECK_EQUAL(turnrounds_in("train X1 down\n  Alpha dep 10:00\n  Beta Halt pass 10:05\n  Gamma pass 10:10\n"
+                              "  Delta arr 10:15 forms X2\n"
+                              "train X2 up\n  Delta dep 10:15\n  Gamma pass 10:20\n  Beta Halt pass 10:25\n"
+                              "  Alpha arr 10:30\n"),
+                "");
+
+    // Lines 1 to 10 are turnround_line, so the trains start on line 11.
+    CHECK_EQUAL(turnrounds_in("train 1 down steam\n Alpha dep 09:00\n Delta forms 9\n"),
+                "13: there is no train 9 for train 1 to form\n");
+    CHECK_EQUAL(turnrounds_in("train 1 down steam\n Alpha dep 09:00\n Delta forms 1\n"),
+                "13: train 1 can't form itself\n");
+    CHECK_EQUAL(turnrounds_in("train 1 down steam\n Alpha dep 09:00\n Delta forms 2\n"
+                              "train 2 up steam\n Gamma dep 10:00\n Alpha\n"),
+                "13: train 1 terminates at Delta, but 2, which it forms, starts at Gamma\n");
+    CHECK_EQUAL(turnrounds_in("train 1 down steam\n Alpha dep 09:00\n Delta forms 3\n"
+                              "train 2 down steam\n Alpha dep 09:30\n Delta forms 3\n"
+                              "train 3 up steam\n Delta dep 11:00\n Alpha\n"),
+                "16: train 3 is already formed by 1 on line 13\n");
+    CHECK_EQUAL(turnrounds_in("train 1 down steam\n Alpha dep 09:00\n Gamma forms 2\n Delta\n"
+                              "train 2 up steam\n Gamma dep 10:00\n Alpha\n"),
+                "13: train 1 can only form another train where it terminates, at Delta\n");
+    CHECK_EQUAL(turnrounds_in("train 1 down steam\n Alpha dep 09:00\n Delta forms\n"
+                              "train 2 down steam\n Alpha dep 10:00\n Delta forms 3 forms 4\n"),
+                "13: 'forms' needs the code of the train it goes on to work after it, e.g. forms 2T02\n"
+                "16: 'forms' is given twice\n");
+    CHECK_EQUAL(turnrounds_in("turnround diesel 5\nturnround Steam 5\nturnround steam\nturnround railcar four\n"),
+                "11: there are no running times called diesel; the running times are steam and railcar\n"
+                "12: the turnround for steam is already given on line 9\n"
+                "13: turnround needs the name of the running times and the minutes a train takes to be ready to go "
+                "back the other way, e.g. turnround steam 10\n"
+                "14: turnround needs the name of the running times and the minutes a train takes to be ready to go "
+                "back the other way, e.g. turnround steam 10\n");
+    // Running times without a turnround are only a problem for a train that
+    // goes back the other way, and only reported once.
+    CHECK_EQUAL(problems_with_timed("train 1 down steam\n Alpha dep 09:00\n Delta forms 2\n"
+                                    "train 2 up steam\n Delta dep 10:00\n Alpha forms 3\n"
+                                    "train 3 down steam\n Alpha dep 11:00\n Gamma forms 4\n"
+                                    "train 4 down steam\n Gamma dep 12:00\n Delta\n"),
+                "10: steam needs a turnround time, e.g. turnround steam 10, for trains such as 1 that go back the "
+                "other way as another train\n");
 }
 
 void test_example_file() {
@@ -887,6 +991,7 @@ int main() {
     test_wrap_words();
     test_print_wraps_labels();
     test_clashes();
+    test_turnrounds();
     test_example_file();
     test_pdf_writer();
     test_print_sample();

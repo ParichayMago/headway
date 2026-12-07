@@ -58,12 +58,40 @@ The train that is in the section first is named first. A train is in a
 section from when it leaves (or passes) the station at one end until it
 arrives at (or passes) the other. A train that starts or terminates at a
 station without a loop is in the section from when it starts or until it
-terminates. The handover time applies whichever end of the section each
+terminates. If it terminates there and forms another train, it stays in the
+section until that train leaves. The handover time applies whichever end of the section each
 train uses, so it also keeps a train back from following another into a
 section too closely.
 
 Clashes don't stop the timetable being printed, so you can see it while you
 put them right.
+
+### Checking turnrounds
+
+On the line for the station where a train terminates, `forms` and a train's
+code say which train it goes on to work, as in `Highmoor  forms 2T04`.
+When that train goes back the other way, its stock needs time to turn round,
+such as a steam engine running round its coaches or a railcar changing ends.
+Give the minutes for each set of running times in the line file:
+
+```
+turnround  steam    10
+turnround  railcar  4
+```
+
+After printing the timetable (or writing the PDF), `headway` lists every
+train that leaves too soon after the train forming it arrives:
+
+```
+red.txt: 1T06 leaves Highmoor at 12:32, only 2 minutes after 1T05 arrives there at 12:30 to form it, but railcar trains take 4 minutes to turn round
+1 train leaves too soon after the train forming it arrives
+```
+
+The turnround used is the one for the arriving train's running times, or,
+if it has none named, the one for the train it forms. A train that forms
+one going on the same way needs no turnround, but is still listed if it
+leaves before the train forming it arrives. Like clashes, these don't stop
+the timetable being printed.
 
 ### Printing as a PDF
 
@@ -107,6 +135,7 @@ station  9m 05ch   Highmoor
 running  steam    down  7 6 8 9
 running  steam    up    8 8 6 7
 
+turnround steam 10
 handover 2
 
 train 2T01 down steam
@@ -146,12 +175,18 @@ train 1Z90 down label Dining
   train coming out of the section to the next train going into it. It is
   optional, and is 2 if it isn't given. See
   [Checking for clashes on the single line](#checking-for-clashes-on-the-single-line).
+- `turnround` gives the name of a set of running times, then the minutes a
+  train with them needs where it terminates before it can go back the other
+  way as the train it forms. It must be given for any running times used by
+  a train that does that. See [Checking turnrounds](#checking-turnrounds).
 - `train` gives the train's code and whether it runs `down` (from the first
   station towards the last) or `up`. Next comes the name of its running
   times, if it has them, then `label` and a short label of your own if you
   want one, such as `ECS` or `LE`. The lines after it list stations, one
   per line, in the order the train reaches them. The first is where it
-  starts, with a `dep` time, and the last is where it terminates.
+  starts, with a `dep` time, and the last is where it terminates. Add
+  `forms` and a train's code to the last one to say which train the stock
+  goes on to work, which must start where this one terminates.
 
 Each train's column in the printed timetable is headed by its code, the
 name of its running times (such as `steam` or `railcar`) underneath, and

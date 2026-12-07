@@ -74,7 +74,7 @@ std::optional<int> read_mileage(const std::vector<std::string>& words, std::size
 }
 
 bool is_call_keyword(const std::string& word) {
-    return word == "arr" || word == "dep" || word == "pass" || word == "stand";
+    return word == "arr" || word == "dep" || word == "pass" || word == "stand" || word == "forms";
 }
 
 const char* direction_name(Direction d) { return d == Direction::Down ? "down" : "up"; }
@@ -103,6 +103,7 @@ struct WrittenCall {
     std::optional<Time> dep_time;
     std::optional<Time> pass_time;
     std::optional<int> stand;
+    std::string forms;  // the code of the train it goes on to work, if given
     int line = 0;
 };
 
@@ -137,7 +138,9 @@ public:
         read_source(text, name);
         check_stations();
         check_running();
+        check_turnrounds();
         resolve_and_build_trains();
+        resolve_forms();
 
         // Problems are gathered with lines numbered across all the files; give
         // each its own file and line.
@@ -175,6 +178,13 @@ private:
     bool skip_calls_ = false;  // the train line couldn't be read, so neither can its stations
     std::set<std::string> bad_running_;  // folded names of running times with problems
     std::set<std::size_t> missing_stand_reported_;
+    struct WrittenTurnround {
+        std::string running;
+        int minutes;
+        int line;
+    };
+    std::vector<WrittenTurnround> turnrounds_;
+    std::set<std::string> missing_turnround_reported_;  // folded names of running times
 
     void problem(int line, std::string message) { result_.problems.push_back({"", line, std::move(message)}); }
 
@@ -257,6 +267,9 @@ private:
         } else if (keyword == "handover") {
             in_train_ = false;
             parse_handover(words, line);
+        } else if (keyword == "turnround") {
+            in_train_ = false;
+            parse_turnround(words, line);
         } else if (keyword == "train") {
             parse_train(words, line);
         } else if (in_train_) {
@@ -264,7 +277,7 @@ private:
         } else {
             problem(line,
                     "don't understand this line; expected it to start with railway, day, include, station, running, "
-                    "handover or train");
+                    "handover, turnround or train");
         }
     }
 
@@ -296,6 +309,17 @@ private:
         }
         tt_.handover = *minutes;
         tt_.handover_line = line;
+    }
+
+    void parse_turnround(const std::vector<std::string>& words, int line) {
+        std::optional<int> minutes = words.size() == 3 ? parse_minutes(words[2]) : std::nullopt;
+        if (!minutes) {
+            problem(line,
+                    "turnround needs the name of the running times and the minutes a train takes to be ready to "
+                    "go back the other way, e.g. turnround steam 10");
+            return;
+        }
+        turnrounds_.push_back({words[1], *minutes, line});
     }
 
     void parse_station(const std::vector<std::string>& words, int line) {
@@ -434,10 +458,22 @@ private:
         while (k < words.size()) {
             const std::string& keyword = words[k++];
             if (!is_call_keyword(keyword)) {
-                fail("expected arr, dep, pass or stand but found '" + keyword + "'");
+                fail("expected arr, dep, pass, stand or forms but found '" + keyword + "'");
                 return;
             }
             const bool has_value = k < words.size() && !is_call_keyword(words[k]);
+            if (keyword == "forms") {
+                if (!has_value) {
+                    fail("'forms' needs the code of the train it goes on to work after it, e.g. forms 2T02");
+                    return;
+                }
+                if (!call.forms.empty()) {
+                    fail("'forms' is given twice");
+                    return;
+                }
+                call.forms = words[k++];
+                continue;
+            }
             if (keyword == "stand") {
                 std::optional<int> minutes = has_value ? parse_minutes(words[k]) : std::nullopt;
                 if (!minutes) {
@@ -525,6 +561,27 @@ private:
                                       " stations");
                     bad_running_.insert(fold(running.name));
                 }
+            }
+        }
+    }
+
+    void check_turnrounds() {
+        for (const WrittenTurnround& given : turnrounds_) {
+            auto found = std::find_if(tt_.running.begin(), tt_.running.end(),
+                                      [&](const RunningTimes& r) { return fold(r.name) == fold(given.running); });
+            if (found == tt_.running.end()) {
+                if (bad_running_.count(fold(given.running)) != 0) continue;
+                std::vector<std::string> names;
+                for (const RunningTimes& r : tt_.running) names.push_back(r.name);
+                problem(given.line, "there are no running times called " + given.running +
+                                        (names.empty() ? "; give them with lines such as: running steam down 7 6 8 9"
+                                                       : "; the running times are " + list_text(names)));
+            } else if (found->turnround_line != 0) {
+                problem(given.line, "the turnround for " + found->name + " is already given on " +
+                                        line_ref(found->turnround_line, given.line));
+            } else {
+                found->turnround = given.minutes;
+                found->turnround_line = given.line;
             }
         }
     }
@@ -635,6 +692,12 @@ private:
             }
         }
         if (!ends_ok) return;
+        for (std::size_t i = 0; i + 1 < written.size(); ++i) {
+            if (!written[i].forms.empty()) {
+                problem(written[i].line, who + " can only form another train where it terminates, at " + last.name);
+                return;
+            }
+        }
 
         std::vector<const WrittenCall*> at(tt_.stations.size(), nullptr);
         for (const WrittenCall& call : written) at[call.station] = &call;
@@ -708,6 +771,55 @@ private:
 
         if (!check_times_in_order(who, calls)) return;
         train.calls = std::move(calls);
+    }
+
+    // Links each train given with forms to the train it goes on to work.
+    void resolve_forms() {
+        std::map<std::size_t, std::size_t> formed_by;
+        for (std::size_t t = 0; t < tt_.trains.size(); ++t) {
+            Train& train = tt_.trains[t];
+            if (written_[t].empty() || written_[t].back().forms.empty() || train.calls.empty()) continue;
+            const WrittenCall& last = written_[t].back();
+            const std::string who = "train " + train.code;
+            auto found = std::find_if(tt_.trains.begin(), tt_.trains.end(),
+                                      [&](const Train& other) { return other.code == last.forms; });
+            if (found == tt_.trains.end()) {
+                problem(last.line, "there is no train " + last.forms + " for " + who + " to form");
+                continue;
+            }
+            const std::size_t f = static_cast<std::size_t>(found - tt_.trains.begin());
+            if (f == t) {
+                problem(last.line, who + " can't form itself");
+                continue;
+            }
+            const Train& next = *found;
+            if (next.calls.empty()) continue;
+            if (next.calls.front().station != train.calls.back().station) {
+                problem(last.line, who + " terminates at " + tt_.stations[train.calls.back().station].name +
+                                       ", but " + next.code + ", which it forms, starts at " +
+                                       tt_.stations[next.calls.front().station].name);
+                continue;
+            }
+            const auto formed = formed_by.emplace(f, t);
+            if (!formed.second) {
+                const Train& other = tt_.trains[formed.first->second];
+                problem(last.line, "train " + next.code + " is already formed by " + other.code + " on " +
+                                       line_ref(other.forms_line, last.line));
+                continue;
+            }
+            train.forms = f;
+            train.forms_line = last.line;
+            if (next.direction == train.direction) continue;
+            const std::string& name = train.running.empty() ? next.running : train.running;
+            auto running = std::find_if(tt_.running.begin(), tt_.running.end(),
+                                        [&](const RunningTimes& r) { return fold(r.name) == fold(name); });
+            if (running != tt_.running.end() && !running->turnround &&
+                missing_turnround_reported_.insert(fold(running->name)).second) {
+                problem(last.line, running->name + " needs a turnround time, e.g. turnround " + running->name +
+                                       " 10, for trains such as " + train.code +
+                                       " that go back the other way as another train");
+            }
+        }
     }
 
     void report_missing_stand(std::size_t s, const Train& train) {
